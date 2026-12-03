@@ -34,6 +34,8 @@ services:
         - MES_DB_PASSWORD=${MES_DB_PASSWORD}
         - SPRING_PROFILES_ACTIVE=mes
         - OPENAI_API_KEY=${OPENAI_API_KEY}
+        - AUTH_ENC_KEY=${AUTH_ENC_KEY}
+        - AUTH_API_KEY=${AUTH_API_KEY}
         - ncp_api_accessKey=${ncp_api_accessKey}
         - ncp_api_secretKey=${ncp_api_secretKey}
         - ncp_api_cwKey=${ncp_api_cwKey}

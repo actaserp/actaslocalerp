@@ -62,6 +62,7 @@
   "wm_lot_stock_take_history" : {"name" : "LOT재고조정이력", "templates" : {"default" : "inventory/lot_stock_take_history.html"}},
   "wm_mat_inout_test": { "name": "입고검사", "templates": { "default": "haccp/mat_inout_test_list.html", "edit": "haccp/mat_inout_test_diary.html" } },
   "wm_api_log": { "name": "api로그", "templates": { "default": "system/api_log.html" } },
+  "wm_auth_db": { "name": "인증DB 관리", "templates": { "default": "system/auth_db.html" } },
 
   "wm_prod_plan": { "name": "작업계획등록", "templates": { "default": "production/prod_plan.html" } },
   "wm_job_plan": { "name": "생산계획등록", "templates": { "default": "production/job_plan.html" } },

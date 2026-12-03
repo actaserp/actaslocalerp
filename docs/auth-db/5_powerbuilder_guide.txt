@@ -1,0 +1,181 @@
+=====================================================================
+ 파워빌더 9 / 10 - 인증 API 연동 함수 f_get_conn_info  (OTP 포함)
+=====================================================================
+
+[1] 함수 만들기
+    File → New → PB Object → Function  (공통 PBL 에 저장)
+
+    Access      : public
+    Return Type : integer
+    Name        : f_get_conn_info
+
+    순서  Type    Name          Pass By     설명
+    ----  ------  ------------  ----------  ------------------------------------
+     1    string  as_sys_type   value       구분 (SPORTS / ERP / ELEVATOR)
+     2    string  as_comp_cd    value       업체코드 (예: S_KUA_A)
+     3    string  as_ip         reference   [받는 값] DB 서버 IP
+     4    long    al_port       reference   [받는 값] DB 포트
+     5    string  as_db         reference   [받는 값] DB명
+     6    string  as_id         reference   [받는 값] DB 접속 ID
+     7    string  as_pw         reference   [받는 값] DB 접속 비밀번호
+     8    string  as_otp        value       OTP 번호  (지금은 고정 "0000")
+
+    리턴
+      1   성공
+     -1   서버 연결 실패 / 기타 오류
+     -2   OTP 틀림
+     -3   잠금 (OTP 5회 실패 → 30분, 관리자가 바로 해제 가능)
+     -4   API 키 오류 / 등록 안 된 업체
+    (실패 시 함수 안에서 메시지박스 표시)
+
+
+[2] 함수 본문 (아래 [함수 본문 시작] ~ [함수 본문 끝] 사이를 붙여넣기)
+
+    ※ 운영 주소 (https) 적용됨
+       - 주소   : https://mes.actascld.co.kr/auth/
+       - API 키 : "API_KEY_CHANGE_ME" 를 전달받은 운영 API 키로 변경 (65번째 줄 근처)
+       ※ https 는 PC 가 TLS 1.2 를 지원해야 함 (Windows 10 이상 OK, Windows 7 은 업데이트 필요)
+       ※ User-Agent(모바일) 줄은 지우지 말 것 → 지우면 nginx 가 http:8030 으로 돌려보냄
+
+------------------------------ [함수 본문 시작] ------------------------------
+OLEObject lole_http
+string    ls_url, ls_resp, ls_line
+long      ll_pos, ll_status
+string    ls_part[5]
+integer   li_i, li_rc
+
+// ※ 서버 주소 (https)
+ls_url = "https://mes.actascld.co.kr/auth/" + as_sys_type + "/" + as_comp_cd + "?format=text"
+
+lole_http = CREATE OLEObject
+li_rc = lole_http.ConnectToNewObject("MSXML2.ServerXMLHTTP.6.0")
+IF li_rc <> 0 THEN
+	// 구형 PC 대비
+	li_rc = lole_http.ConnectToNewObject("MSXML2.ServerXMLHTTP")
+END IF
+IF li_rc <> 0 THEN
+	MessageBox("인증정보", "MSXML 객체 생성 실패 : " + String(li_rc))
+	DESTROY lole_http
+	RETURN -1
+END IF
+
+TRY
+	lole_http.Open("GET", ls_url, FALSE)
+	lole_http.SetRequestHeader("X-API-Key", "API_KEY_CHANGE_ME")     // 운영 API 키 (서버 AUTH_API_KEY 와 동일)
+	lole_http.SetRequestHeader("X-OTP", Trim(as_otp))
+	// nginx 가 모바일 요청만 https 로 전달하므로 모바일 User-Agent 로 요청
+	lole_http.SetRequestHeader("User-Agent", "Mozilla/5.0 (Linux; Android 14) ActasPB Mobile")
+	lole_http.Send()
+	ll_status = lole_http.Status
+	ls_resp   = String(lole_http.ResponseText)
+CATCH (RuntimeError re)
+	MessageBox("인증정보", "API 호출 오류 : " + re.GetMessage())
+	lole_http.DisconnectObject()
+	DESTROY lole_http
+	RETURN -1
+END TRY
+
+lole_http.DisconnectObject()
+DESTROY lole_http
+
+CHOOSE CASE ll_status
+	CASE 200
+		// 정상 → 아래에서 분리
+	CASE 400, 403
+		MessageBox("OTP", ls_resp, Exclamation!)      // OTP 없음 / 틀림 (남은 횟수 n회)
+		RETURN -2
+	CASE 423
+		MessageBox("OTP 잠금", ls_resp, StopSign!)     // 5회 실패 잠금
+		RETURN -3
+	CASE 401, 404, 428
+		MessageBox("인증정보", ls_resp, StopSign!)     // API 키 오류 / 업체 없음
+		RETURN -4
+	CASE ELSE
+		MessageBox("인증정보", "API 응답 오류 (" + String(ll_status) + ")~r~n" + ls_resp, StopSign!)
+		RETURN -1
+END CHOOSE
+
+ls_line = ls_resp
+
+// '|' 로 5개 분리 (패스워드에 '|' 가 있어도 마지막 항목에 그대로 남도록)
+FOR li_i = 1 TO 4
+	ll_pos = Pos(ls_line, "|")
+	IF ll_pos = 0 THEN
+		MessageBox("인증정보", "응답 형식 오류 : " + ls_resp)
+		RETURN -1
+	END IF
+	ls_part[li_i] = Left(ls_line, ll_pos - 1)
+	ls_line = Mid(ls_line, ll_pos + 1)
+NEXT
+ls_part[5] = ls_line
+
+as_ip   = ls_part[1]
+al_port = Long(ls_part[2])
+as_db   = ls_part[3]
+as_id   = ls_part[4]
+as_pw   = ls_part[5]
+
+RETURN 1
+------------------------------ [함수 본문 끝] --------------------------------
+
+
+[3] 호출하는 쪽 (기존 CONNECT USING SQLCA 바로 위)
+
+string ls_ip, ls_db, ls_id, ls_pw
+long   ll_port
+
+// OTP : 지금은 고정 "0000" (나중에 OTP 입력창 값으로 교체)
+IF f_get_conn_info("SPORTS", "S_KUA_A", ls_ip, ll_port, ls_db, ls_id, ls_pw, "0000") <> 1 THEN RETURN
+
+// 받은 값 예 (S_KUA_A)
+//   ls_ip   = "121.78.116.209"
+//   ll_port = 33000
+//   ls_db   = "S_KUA_A"
+//   ls_id   = "sports"
+//   ls_pw   = (비밀번호)
+
+// 기존 SQLCA.DBMS / DBParm 설정은 그대로 두고 아래만 교체
+SQLCA.ServerName = ls_ip + "," + String(ll_port)   // "121.78.116.209,33000"
+SQLCA.Database   = ls_db
+SQLCA.LogId      = ls_id
+SQLCA.LogPass    = ls_pw
+
+CONNECT USING SQLCA;
+IF SQLCA.SQLCode <> 0 THEN MessageBox("DB 연결 실패", SQLCA.SQLErrText)
+
+ ※ "S_KUA_A" 는 테스트용. 실제로는 INI / 로그인 화면에서 받은 업체코드 변수를 넘김
+ ※ 3~7번은 reference 라서 변수만 넘길 수 있음 ("" 같은 값 직접 넣으면 컴파일 오류)
+ ※ 기존 레지스트리 코드에 적용할 때는 "S_KUA_A" 대신 레지스트리 Database 값(lsDatabase)
+
+
+[4] 테스트용 버튼 (빈 윈도우에 버튼 하나 놓고 Clicked 이벤트에 붙여서 실행)
+    ※ 비밀번호가 화면에 보이므로 테스트 후 삭제
+
+string ls_ip, ls_db, ls_id, ls_pw
+long   ll_port
+
+IF f_get_conn_info("SPORTS", "S_KUA_A", ls_ip, ll_port, ls_db, ls_id, ls_pw, "0000") = 1 THEN
+	MessageBox("성공", "IP : " + ls_ip + "~r~nPORT : " + String(ll_port) + &
+	           "~r~nDB : " + ls_db + "~r~nID : " + ls_id + "~r~nPW : " + ls_pw)
+END IF
+
+
+[5] 업체코드 목록 (구분 = SPORTS)
+    S_KALF  S_KBOF  S_KCF  S_KHF  S_KJA  S_KJA02
+    S_KLBF  S_KRU   S_KUA_A  S_KVA  S_KYA
+
+
+[6] 오류 메시지별 원인
+    OTP 번호가 틀렸습니다    : OTP 값 확인 (지금은 "0000")          → 리턴 -2
+    OTP 5회 실패로 잠겼습니다 : 30분 후 자동 해제 / 관리자에게 해제 요청 → 리턴 -3
+    API 키가 올바르지 않습니다 : 소스의 API 키 확인                   → 리턴 -4
+    등록되지 않은 업체입니다  : 구분 / 업체코드 확인                   → 리턴 -4
+    API 응답 오류 (500)      : 서버 오류 (개발 쪽에 문의)
+    API 호출 오류 / Status 0 : 서버 주소 / 네트워크 / 방화벽
+                              "보안 채널" 오류면 PC 의 TLS 1.2 미지원 (Windows 7 이하)
+    MSXML 객체 생성 실패     : PC 에 MSXML 6 미설치
+
+
+[7] 나중에 OTP 입력창으로 바꿀 때
+    서버 설정 auth.otp.fixed-code 를 비우면 OTP 앱(6자리) 방식으로 바뀜.
+    파워빌더는 함수 그대로 두고, 호출하는 쪽의 "0000" 만 입력창에서 받은 값으로 바꾸면 됨.

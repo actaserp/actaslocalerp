@@ -1,0 +1,569 @@
+<html layout:decorate="~{layout_page}" xmlns:layout="http://www.w3.org/1999/xhtml">
+<head>
+    <style>
+        .wj-header { text-align: center !important; }
+        .adb-tabs { display: flex; gap: 4px; margin-bottom: 8px; }
+        .adb-tabs button {
+            height: 36px; padding: 0 18px; border: 1px solid #cfd4dc; background: #f5f6f8;
+            border-radius: 4px; cursor: pointer; font-weight: 600;
+        }
+        .adb-tabs button.on { background: #2f6fe4; border-color: #2f6fe4; color: #fff; }
+        .adb-pane { display: none; }
+        .adb-pane.on { display: block; }
+        .adb-help { color: #6b7280; font-size: 12px; margin-top: 6px; line-height: 1.6; }
+        .adb-sel { padding: 8px 10px; background: #f5f6f8; border-radius: 4px; margin-bottom: 8px; min-height: 36px; }
+        .adb-lock { color: #d93025; font-weight: 700; }
+        #unlockReason { width: 100%; height: 90px; resize: vertical; }
+        /* 그리드 높이 고정 → 목록은 그리드 안에서만 스크롤 */
+        #gridConn, #gridLock { height: calc(100vh - 330px); min-height: 280px; }
+        #gridLog { height: calc(100vh - 300px); min-height: 280px; }
+    </style>
+</head>
+
+<th:block layout:fragment="content">
+    <div class="layout-contents">
+        <!-- Page Title -->
+        <div class="page-title-wrap">
+            <div class="left">
+                <h2>인증DB 관리</h2>
+                <a title="북마크" class="bookmark toggle">내메뉴</a>
+            </div>
+            <ul class="page-navi">
+                <li><img th:src="@{/images/icon/ico-nav-home.svg}" alt="홈아이콘"></li>
+                <li>시스템관리</li>
+                <li>인증DB 관리</li>
+            </ul>
+        </div>
+
+        <div class="adb-tabs">
+            <button type="button" class="on" data-pane="paneConn">접속정보</button>
+            <button type="button" data-pane="paneLock">OTP 잠금 현황</button>
+            <button type="button" data-pane="paneLog">잠금 해제 이력</button>
+        </div>
+
+        <!-- =============================== 접속정보 =============================== -->
+        <div id="paneConn" class="adb-pane on">
+            <div style="display: flex; gap: 5px">
+                <section class="section" style="width: 62%;">
+                    <div class="section-top">
+                        <div class="search-wrap">
+                            <dl>
+                                <dt><label>구분</label></dt>
+                                <dd>
+                                    <select id="srchSysType" class="form-control2" style="width:140px;">
+                                        <option value="">전체</option>
+                                        <option value="ERP">ERP</option>
+                                        <option value="SPORTS">SPORTS</option>
+                                        <option value="ELEVATOR">ELEVATOR</option>
+                                    </select>
+                                </dd>
+                            </dl>
+                            <dl>
+                                <dt><label>업체코드/명</label></dt>
+                                <dd>
+                                    <div class="srch-box">
+                                        <input type="text" class="form-control2" id="srchKeyword">
+                                    </div>
+                                </dd>
+                            </dl>
+                            <dl>
+                                <dt><span class="eq"></span></dt>
+                                <dd>
+                                    <li>
+                                        <a class="btn btn-delete" title="검색" id="btnConnSearch">
+                                            <img th:src="@{/images/icon/btn-srch.svg}" alt="검색 아이콘">검색
+                                        </a>
+                                    </li>
+                                </dd>
+                            </dl>
+                        </div>
+                    </div>
+                    <div class="container-fluid">
+                        <div id="gridConn"></div>
+                    </div>
+                </section>
+
+                <section style="width: 38%;">
+                    <div class="section-top">
+                        <div class="search-wrap">
+                            <ul>
+                                <li>
+                                    <button type="button" class="btn-excellt btn-default" id="btnConnNew"
+                                            style="height: 36px; width:115px;"><i class="fas fa-plus"></i>신규등록</button>
+                                </li>
+                                <li>
+                                    <button type="button" class="btn-excellt btn-default" id="btnConnSave"
+                                            style="float:none; height: 36px; width:115px;"><i class="fas fa-save"></i>저장</button>
+                                </li>
+                            </ul>
+                        </div>
+                    </div>
+
+                    <div class="table-wrap" style="overflow-x: auto;">
+                        <form id="connForm" onsubmit="return false;" autocomplete="off">
+                            <input type="hidden" id="conn_id" name="conn_id">
+                            <table class="write-table" style="width: 100%; border-collapse: collapse; table-layout: fixed;">
+                                <caption style="text-align: left; margin-bottom: 8px;">접속정보</caption>
+                                <colgroup><col class="wp25"><col class="wp75"></colgroup>
+                                <tbody>
+                                <tr>
+                                    <th><label for="sys_type"><span class="eq">*</span>구분</label></th>
+                                    <td>
+                                        <select id="sys_type" name="sys_type" style="width: 100%;">
+                                            <option value="SPORTS">SPORTS</option>
+                                            <option value="ERP">ERP</option>
+                                            <option value="ELEVATOR">ELEVATOR</option>
+                                        </select>
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <th><label for="comp_cd"><span class="eq">*</span>업체코드</label></th>
+                                    <td><input type="text" id="comp_cd" name="comp_cd" style="width: 100%;"
+                                               placeholder="파워빌더 설정창 '데이터베이스' 값 (예: S_KUA_A)"></td>
+                                </tr>
+                                <tr>
+                                    <th><label for="comp_nm">업체명</label></th>
+                                    <td><input type="text" id="comp_nm" name="comp_nm" style="width: 100%;"></td>
+                                </tr>
+                                <tr>
+                                    <th><label for="host_ip"><span class="eq">*</span>IP</label></th>
+                                    <td><input type="text" id="host_ip" name="host_ip" style="width: 100%;"></td>
+                                </tr>
+                                <tr>
+                                    <th><label for="port"><span class="eq">*</span>포트</label></th>
+                                    <td><input type="number" id="port" name="port" min="1" max="65535" style="width: 100%;"></td>
+                                </tr>
+                                <tr>
+                                    <th><label for="db_name">DB명</label></th>
+                                    <td><input type="text" id="db_name" name="db_name" style="width: 100%;"></td>
+                                </tr>
+                                <tr>
+                                    <th><label for="login_id"><span class="eq">*</span>접속 ID</label></th>
+                                    <td><input type="text" id="login_id" name="login_id" style="width: 100%;" autocomplete="off"></td>
+                                </tr>
+                                <tr>
+                                    <th><label for="login_pw"><span class="eq" id="pwRequired">*</span>비밀번호</label></th>
+                                    <td><input type="password" id="login_pw" name="login_pw" style="width: 100%;"
+                                               autocomplete="new-password"></td>
+                                </tr>
+                                <tr>
+                                    <th><label for="use_yn">사용여부</label></th>
+                                    <td>
+                                        <select id="use_yn" name="use_yn" style="width: 100%;">
+                                            <option value="Y">사용</option>
+                                            <option value="N">사용중지</option>
+                                        </select>
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <th><label for="remark">비고</label></th>
+                                    <td><input type="text" id="remark" name="remark" style="width: 100%;"></td>
+                                </tr>
+                                </tbody>
+                            </table>
+                        </form>
+                        <p class="adb-help">
+                            · 비밀번호는 암호화되어 저장되며 화면에 표시되지 않습니다.<br>
+                            · 수정할 때 비밀번호를 비워두면 기존 비밀번호가 유지됩니다.<br>
+                            · 구분 / 업체코드는 등록 후 변경할 수 없습니다. (변경 시 사용중지 후 새로 등록)
+                        </p>
+                    </div>
+                </section>
+            </div>
+        </div>
+
+        <!-- =============================== OTP 잠금 =============================== -->
+        <div id="paneLock" class="adb-pane">
+            <div style="display: flex; gap: 5px">
+                <section class="section" style="width: 62%;">
+                    <div class="section-top">
+                        <div class="search-wrap">
+                            <dl>
+                                <dt><label>&nbsp;</label></dt>
+                                <dd>
+                                    <label style="cursor:pointer;">
+                                        <input type="checkbox" id="chkOnlyLocked" checked> 잠금 상태만 보기
+                                    </label>
+                                </dd>
+                            </dl>
+                            <dl>
+                                <dt><span class="eq"></span></dt>
+                                <dd>
+                                    <li>
+                                        <a class="btn btn-delete" title="조회" id="btnLockSearch">
+                                            <img th:src="@{/images/icon/btn-srch.svg}" alt="검색 아이콘">조회
+                                        </a>
+                                    </li>
+                                </dd>
+                            </dl>
+                        </div>
+                    </div>
+                    <div class="container-fluid">
+                        <div id="gridLock"></div>
+                    </div>
+                    <p class="adb-help">· OTP 5회 실패 시 업체 + PC(IP) 단위로 30분 잠금, 30분 지나면 자동 해제됩니다.</p>
+                </section>
+
+                <section style="width: 38%;">
+                    <div class="section-top">
+                        <div class="search-wrap">
+                            <ul>
+                                <li>
+                                    <button type="button" class="btn-delete btn-danger" id="btnUnlock"
+                                            style="float:none; height: 36px; width:115px;" disabled>
+                                        <i class="fas fa-unlock"></i>잠금 해제
+                                    </button>
+                                </li>
+                            </ul>
+                        </div>
+                    </div>
+
+                    <div class="table-wrap">
+                        <div class="adb-sel" id="lockSelected">왼쪽 목록에서 해제할 대상을 선택하세요.</div>
+                        <table class="write-table" style="width: 100%; border-collapse: collapse; table-layout: fixed;">
+                            <caption style="text-align: left; margin-bottom: 8px;">잠금 해제</caption>
+                            <colgroup><col class="wp25"><col class="wp75"></colgroup>
+                            <tbody>
+                            <tr>
+                                <th>해제 범위</th>
+                                <td>
+                                    <label style="margin-right:14px; cursor:pointer;">
+                                        <input type="radio" name="unlockScope" value="ip" checked> 선택한 PC만
+                                    </label>
+                                    <label style="cursor:pointer;">
+                                        <input type="radio" name="unlockScope" value="all"> 이 업체 전체 PC
+                                    </label>
+                                </td>
+                            </tr>
+                            <tr>
+                                <th><label for="unlockRequester">요청자</label></th>
+                                <td><input type="text" id="unlockRequester" style="width: 100%;" placeholder="예) 수중협회 홍길동 과장"></td>
+                            </tr>
+                            <tr>
+                                <th><label for="unlockReason"><span class="eq">*</span>해제 사유</label></th>
+                                <td><textarea id="unlockReason" maxlength="500"
+                                              placeholder="예) 담당자 OTP 입력 실수, 전화로 본인 확인함"></textarea></td>
+                            </tr>
+                            </tbody>
+                        </table>
+                        <p class="adb-help">· 해제 내역(처리자 / 사유 / 요청자)은 '잠금 해제 이력' 탭에 기록됩니다.</p>
+                    </div>
+                </section>
+            </div>
+        </div>
+
+        <!-- =============================== 해제 이력 =============================== -->
+        <div id="paneLog" class="adb-pane">
+            <section class="section">
+                <div class="section-top">
+                    <div class="search-wrap">
+                        <dl>
+                            <dt><label>해제일</label></dt>
+                            <dd>
+                                <input type="date" id="logFrom" class="form-control2" style="width:150px;"> ~
+                                <input type="date" id="logTo" class="form-control2" style="width:150px;">
+                            </dd>
+                        </dl>
+                        <dl>
+                            <dt><span class="eq"></span></dt>
+                            <dd>
+                                <li>
+                                    <a class="btn btn-delete" title="조회" id="btnLogSearch">
+                                        <img th:src="@{/images/icon/btn-srch.svg}" alt="검색 아이콘">조회
+                                    </a>
+                                </li>
+                            </dd>
+                        </dl>
+                    </div>
+                </div>
+                <div class="container-fluid">
+                    <div id="gridLog"></div>
+                </div>
+            </section>
+        </div>
+    </div> <!--//layout-contents end -->
+
+    <footer style="margin-top: 24px;">
+        <p>Copyrightⓒ 0000 corp. All rights reserved.</p>
+    </footer>
+</th:block>
+
+<th:block layout:fragment="scripts">
+    <script type="text/javascript">
+        const API = '/api/system/auth_db';
+        let gridConn, gridLock, gridLog;
+        let selectedLock = null;
+
+        const connColumns = [
+            {binding: 'sys_type', header: '구분', width: 90, align: 'center'},
+            {binding: 'comp_cd', header: '업체코드', width: 110},
+            {binding: 'comp_nm', header: '업체명', width: 130},
+            {binding: 'host_ip', header: 'IP', width: 130},
+            {binding: 'port', header: '포트', width: 70, align: 'center'},
+            {binding: 'db_name', header: 'DB명', width: 100},
+            {binding: 'login_id', header: '접속 ID', width: 90},
+            {binding: 'use_yn', header: '사용', width: 55, align: 'center'},
+            {binding: 'otp_yn', header: 'OTP키', width: 60, align: 'center'},
+            {binding: 'updated_at', header: '수정일시', width: 130, align: 'center'},
+            {binding: 'remark', header: '비고', width: '*'},
+        ];
+        const lockColumns = [
+            {binding: 'state', header: '상태', width: 60, align: 'center'},
+            {binding: 'sys_type', header: '구분', width: 80, align: 'center'},
+            {binding: 'comp_cd', header: '업체코드', width: 100},
+            {binding: 'comp_nm', header: '업체명', width: 110},
+            {binding: 'client_ip', header: 'PC IP', width: 120},
+            {binding: 'fail_cnt', header: '실패', width: 55, align: 'center'},
+            {binding: 'locked_until', header: '잠금 해제 예정', width: 130, align: 'center'},
+            {binding: 'last_fail_at', header: '마지막 실패', width: '*', align: 'center'},
+        ];
+        const logColumns = [
+            {binding: 'unlocked_at', header: '해제일시', width: 150, align: 'center'},
+            {binding: 'sys_type', header: '구분', width: 80, align: 'center'},
+            {binding: 'comp_cd', header: '업체코드', width: 100},
+            {binding: 'comp_nm', header: '업체명', width: 110},
+            {binding: 'client_ip', header: 'PC IP', width: 120},
+            {binding: 'fail_cnt', header: '실패', width: 55, align: 'center'},
+            {binding: 'locked_until', header: '잠금시각', width: 130, align: 'center'},
+            {binding: 'unlocked_by', header: '처리자', width: 130},
+            {binding: 'requester', header: '요청자', width: 140},
+            {binding: 'reason', header: '해제 사유', width: '*'},
+        ];
+
+        function makeGrid(selector, columns) {
+            const g = new wijmo.grid.FlexGrid(selector, {
+                autoGenerateColumns: false,
+                showMarquee: true,
+                columns: columns,
+                isReadOnly: true,
+                selectionMode: 'Row',
+                itemsSource: new wijmo.collections.CollectionView([])
+            });
+            g.rowHeaders.columns.splice(0, 1);
+            return g;
+        }
+
+        function getData(url, params, fnSuccess) {
+            $.ajax({
+                url: withCtx(url),
+                type: 'GET',
+                data: params,
+                success: function (res) {
+                    if (res && res.success) {
+                        fnSuccess(res.data || []);
+                    } else {
+                        Alert.alert('', (res && res.message) || '조회에 실패했습니다.');
+                    }
+                },
+                error: function (xhr) {
+                    Alert.alert('', '조회 중 오류가 발생했습니다. (' + xhr.status + ')');
+                }
+            });
+        }
+
+        // ---------------------------- 접속정보 ----------------------------
+        function searchConn() {
+            getData(API + '/conn/read', {
+                sys_type: $('#srchSysType').val(),
+                keyword: $('#srchKeyword').val()
+            }, function (rows) {
+                gridConn.itemsSource = new wijmo.collections.CollectionView(rows);
+            });
+        }
+
+        function newConn() {
+            $('#connForm')[0].reset();
+            $('#conn_id').val('');
+            $('#sys_type, #comp_cd').prop('disabled', false);
+            $('#login_pw').attr('placeholder', '');
+            $('#pwRequired').show();
+            $('#comp_cd').focus();
+        }
+
+        function fillConn(item) {
+            if (!item) return;
+            $('#conn_id').val(item.conn_id);
+            $('#sys_type').val(item.sys_type);
+            $('#comp_cd').val(item.comp_cd);
+            $('#comp_nm').val(item.comp_nm);
+            $('#host_ip').val(item.host_ip);
+            $('#port').val(item.port);
+            $('#db_name').val(item.db_name);
+            $('#login_id').val(item.login_id);
+            $('#login_pw').val('').attr('placeholder', '변경할 때만 입력');
+            $('#use_yn').val(item.use_yn);
+            $('#remark').val(item.remark);
+            $('#sys_type, #comp_cd').prop('disabled', true);
+            $('#pwRequired').hide();
+        }
+
+        function saveConn() {
+            const isNew = !$('#conn_id').val();
+            const data = {
+                conn_id: $('#conn_id').val(),
+                sys_type: $('#sys_type').val(),
+                comp_cd: $.trim($('#comp_cd').val()),
+                comp_nm: $.trim($('#comp_nm').val()),
+                host_ip: $.trim($('#host_ip').val()),
+                port: $.trim($('#port').val()),
+                db_name: $.trim($('#db_name').val()),
+                login_id: $.trim($('#login_id').val()),
+                login_pw: $('#login_pw').val(),
+                use_yn: $('#use_yn').val(),
+                remark: $.trim($('#remark').val())
+            };
+            if (!isNew) {
+                delete data.sys_type;      // 수정 시 구분/업체코드 변경 불가
+                delete data.comp_cd;
+            } else {
+                delete data.conn_id;
+                if (!data.comp_cd) { Alert.alert('', '업체코드를 입력하세요.'); $('#comp_cd').focus(); return; }
+                if (!data.login_pw) { Alert.alert('', '비밀번호를 입력하세요.'); $('#login_pw').focus(); return; }
+            }
+            if (!data.host_ip) { Alert.alert('', 'IP를 입력하세요.'); $('#host_ip').focus(); return; }
+            if (!data.port) { Alert.alert('', '포트를 입력하세요.'); $('#port').focus(); return; }
+            if (!data.login_id) { Alert.alert('', '접속 ID를 입력하세요.'); $('#login_id').focus(); return; }
+
+            AjaxUtil.postAsyncData(API + '/conn/save', data, function (res) {
+                if (res.success) {
+                    Alert.alert('', '저장되었습니다.');
+                    newConn();
+                    searchConn();
+                } else {
+                    Alert.alert('저장 실패', res.message);
+                }
+            });
+        }
+
+        // ---------------------------- OTP 잠금 ----------------------------
+        function searchLock() {
+            selectedLock = null;
+            renderLockSelected();
+            getData(API + '/lock/read', {
+                only_locked: $('#chkOnlyLocked').is(':checked')
+            }, function (rows) {
+                gridLock.itemsSource = new wijmo.collections.CollectionView(rows);
+            });
+        }
+
+        function renderLockSelected() {
+            if (!selectedLock) {
+                $('#lockSelected').text('왼쪽 목록에서 해제할 대상을 선택하세요.');
+                $('#btnUnlock').prop('disabled', true);
+                return;
+            }
+            const s = selectedLock;
+            const state = s.state === '잠금' ? '<span class="adb-lock">잠금</span>' : '정상';
+            $('#lockSelected').html(
+                $('<div>').text(s.sys_type + ' / ' + s.comp_cd + ' (' + (s.comp_nm || '') + ')').html() +
+                '<br>PC IP : ' + $('<div>').text(s.client_ip).html() +
+                ' · 실패 ' + s.fail_cnt + '회 · ' + state
+            );
+            $('#btnUnlock').prop('disabled', false);
+        }
+
+        function doUnlock() {
+            if (!selectedLock) { Alert.alert('', '해제할 대상을 선택하세요.'); return; }
+            const reason = $.trim($('#unlockReason').val());
+            if (reason.length < 2) { Alert.alert('', '해제 사유를 입력하세요.'); $('#unlockReason').focus(); return; }
+
+            const scope = $('input[name=unlockScope]:checked').val();
+            const target = scope === 'all'
+                ? selectedLock.comp_cd + ' 업체의 모든 PC'
+                : selectedLock.comp_cd + ' / ' + selectedLock.client_ip;
+
+            Alert.confirm('', target + ' 잠금을 해제하시겠습니까?', function () {
+                AjaxUtil.postAsyncData(API + '/lock/unlock', {
+                    sys_type: selectedLock.sys_type,
+                    comp_cd: selectedLock.comp_cd,
+                    client_ip: selectedLock.client_ip,
+                    scope: scope,
+                    reason: reason,
+                    requester: $.trim($('#unlockRequester').val())
+                }, function (res) {
+                    if (res.success) {
+                        Alert.alert('', res.message || '해제되었습니다.');
+                        $('#unlockReason, #unlockRequester').val('');
+                        $('input[name=unlockScope][value=ip]').prop('checked', true);
+                        searchLock();
+                    } else {
+                        Alert.alert('해제 실패', res.message);
+                    }
+                });
+            }, function () {});
+        }
+
+        // ---------------------------- 해제 이력 ----------------------------
+        function searchLog() {
+            getData(API + '/unlock_log/read', {
+                date_from: $('#logFrom').val(),
+                date_to: $('#logTo').val()
+            }, function (rows) {
+                gridLog.itemsSource = new wijmo.collections.CollectionView(rows);
+            });
+        }
+
+        // ---------------------------- 초기화 ----------------------------
+        function init() {
+            gridConn = makeGrid('#gridConn', connColumns);
+            gridLock = makeGrid('#gridLock', lockColumns);
+            gridLog = makeGrid('#gridLog', logColumns);
+
+            gridConn.selectionChanged.addHandler(function (s) {
+                fillConn(s.selectedItems[0]);
+            });
+            gridLock.selectionChanged.addHandler(function (s) {
+                selectedLock = s.selectedItems[0] || null;
+                renderLockSelected();
+            });
+
+            // 잠금 상태 강조
+            gridLock.formatItem.addHandler(function (s, e) {
+                if (e.panel === s.cells && s.columns[e.col].binding === 'state'
+                    && s.getCellData(e.row, e.col) === '잠금') {
+                    e.cell.classList.add('adb-lock');
+                }
+            });
+
+            const today = new Date();
+            const monthAgo = new Date(today.getTime() - 30 * 24 * 3600 * 1000);
+            const fmt = d => d.toISOString().substring(0, 10);
+            $('#logTo').val(fmt(today));
+            $('#logFrom').val(fmt(monthAgo));
+
+            newConn();
+            searchConn();
+        }
+
+        document.readyState === 'complete' ? init() : window.onload = init;
+
+        $(document.body).ready(function () {
+            // 탭
+            $('.adb-tabs button').on('click', function () {
+                $('.adb-tabs button').removeClass('on');
+                $(this).addClass('on');
+                $('.adb-pane').removeClass('on');
+                const pane = $(this).data('pane');
+                $('#' + pane).addClass('on');
+                // 숨겨져 있던 그리드 크기 재계산 + 조회
+                if (pane === 'paneConn' && gridConn) gridConn.invalidate();
+                if (pane === 'paneLock' && gridLock) { gridLock.invalidate(); searchLock(); }
+                if (pane === 'paneLog' && gridLog) { gridLog.invalidate(); searchLog(); }
+            });
+
+            $('#btnConnSearch').on('click', searchConn);
+            $('#srchKeyword').on('keypress', function (e) { if (e.keyCode === 13) searchConn(); });
+            $('#srchSysType').on('change', searchConn);
+            $('#btnConnNew').on('click', newConn);
+            $('#btnConnSave').on('click', function () {
+                Alert.confirm('', '저장하시겠습니까?', saveConn, function () {});
+            });
+
+            $('#btnLockSearch').on('click', searchLock);
+            $('#chkOnlyLocked').on('change', searchLock);
+            $('#btnUnlock').on('click', doUnlock);
+
+            $('#btnLogSearch').on('click', searchLog);
+        });
+    </script>
+</th:block>
