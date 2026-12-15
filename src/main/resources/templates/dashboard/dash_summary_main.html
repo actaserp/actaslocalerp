@@ -212,6 +212,21 @@
 
                                 </div>
                             </section>
+
+                            <!-- 일일 근태 위치. 캘린더에서 날짜를 누르면 그 날짜로 다시 그린다.
+                                 좌표는 모바일 외부 출퇴근·중간보고에서만 쌓인다(사내는 inflag='0'). -->
+                            <section style="box-sizing: border-box;">
+                                <div style="margin-bottom: 15px; display: flex; align-items: center;">
+                                    <h3 id="daily_location">일일 근태 위치</h3>
+                                    <span id="gpsInfo" style="margin-left: auto; font-weight: bold; font-size: 13px;"></span>
+                                </div>
+                                <div id="map" style="width: 100%; height: 420px;"></div>
+                                <div style="margin-top: 6px; font-size: 12px; color: #888;">
+                                    <span style="color:#1a6fff;">●</span> 출근
+                                    <span style="color:#34c759; margin-left:10px;">●</span> 중간보고
+                                    <span style="color:#ff3333; margin-left:10px;">●</span> 퇴근
+                                </div>
+                            </section>
                         </div>
                         <div style="display: flex; flex-direction: column; width: 25%;">
                             <!-- 아래쪽 섹션 (넓게 설정) -->
@@ -661,6 +676,8 @@
 <th:block layout:fragment="scripts">
     <script th:src="@{/resource/windowContainer/js/html5sortable.js}"></script>
     <script th:src="@{/js/nth-tabs.js}"></script>
+    <!-- 일일 근태 위치 지도. 모바일 출퇴근(mobile_main.html)과 같은 키를 쓴다 -->
+    <script src="https://dapi.kakao.com/v2/maps/sdk.js?appkey=52c2b8b80bd58f19004f0c727c024f75&libraries=services&autoload=false"></script>
     <th:block th:replace="/common/columns_setting :: columns_setting"></th:block>
     <!-- <script>
          tinymce.init({
@@ -724,9 +741,115 @@
             fetchListRequestData2(); // 월별 유지보수 요청현황 조회
             fetchListNoticeData(); // 공지사항 조회
 
+            /* 지도는 카카오 SDK 가 올라온 뒤에 만든다. SDK 는 비동기로 붙으므로
+               kakao.maps.load 콜백 안에서 초기화하고 오늘 자료를 그린다. */
+            initDailyGpsMap();
+
             let _this = this;
 
 
+        }
+
+        // ─────────────────────────────────────────────────────────────
+        // 일일 근태 위치 지도
+        //
+        // 좌표는 tb_pb201 의 latitude/longitude(출근), mid_*(중간보고), out_*(퇴근) 에서 온다.
+        // 관리자·마스터는 전원, 그 외는 본인 것만 서버가 내려준다 — 개인 위치정보라서다.
+        // ─────────────────────────────────────────────────────────────
+        let gpsMap = null;
+        let gpsMarkers = [];
+        const GPS_DEFAULT_LAT = 37.3130;
+        const GPS_DEFAULT_LNG = 126.8272;
+        const GPS_DEFAULT_LEVEL = 7;
+
+        function initDailyGpsMap() {
+            if (typeof kakao === 'undefined' || !kakao.maps) {
+                console.warn('Kakao SDK 미로딩 — 일일 근태 위치 지도 생략');
+                return;
+            }
+            kakao.maps.load(function () {
+                const container = document.getElementById('map');
+                if (!container) return;
+                gpsMap = new kakao.maps.Map(container, {
+                    center: new kakao.maps.LatLng(GPS_DEFAULT_LAT, GPS_DEFAULT_LNG),
+                    level: GPS_DEFAULT_LEVEL
+                });
+                loadDailyGps(gpsToday());
+            });
+        }
+
+        function gpsToday() {
+            const d = new Date();
+            return d.getFullYear() + '-'
+                 + String(d.getMonth() + 1).padStart(2, '0') + '-'
+                 + String(d.getDate()).padStart(2, '0');
+        }
+
+        function loadDailyGps(date) {
+            if (!gpsMap) return;   // SDK 가 아직이면 initDailyGpsMap 이 오늘 자료로 처음 그린다
+            $.ajax({
+                url: withCtx('/api/dash_summary/readDailyGps'),
+                type: 'GET',
+                data: { date: date, spjangcd: sessionStorage.getItem('spjangcd') },
+                success: function (res) {
+                    clearGpsMarkers();
+                    if (!res || !res.data || res.data.length === 0) {
+                        $('#gpsInfo').text('근태 위치 없음');
+                        return;
+                    }
+                    let bounds = new kakao.maps.LatLngBounds();
+                    res.data.forEach(function (row) {
+                        if (row.latitude && row.longitude) {
+                            addGpsMarker(row.latitude, row.longitude, row.name, row.address, '출근', bounds);
+                        }
+                        if (row.mid_latitude && row.mid_longitude) {
+                            addGpsMarker(row.mid_latitude, row.mid_longitude, row.name,
+                                         row.mid_address, '중간보고' + (row.mid_time ? ' ' + row.mid_time : ''), bounds);
+                        }
+                        if (row.out_latitude && row.out_longitude) {
+                            addGpsMarker(row.out_latitude, row.out_longitude, row.name, row.out_address, '퇴근', bounds);
+                        }
+                    });
+                    if (!bounds.isEmpty()) gpsMap.setBounds(bounds);
+                    $('#gpsInfo').text(res.data.length + '명 위치');
+                }
+            });
+        }
+
+        function addGpsMarker(lat, lng, name, address, type, bounds) {
+            const pos = new kakao.maps.LatLng(lat, lng);
+            if (bounds) bounds.extend(pos);
+
+            const color = type.startsWith('출근') ? '#1a6fff'
+                        : type.startsWith('중간보고') ? '#34c759'
+                        : '#ff3333';
+
+            /* 마커 모양은 SVG 를 Blob URL 로 만들어 쓴다. 이미지 파일을 추가하지 않아도
+               색을 세 가지로 쓸 수 있다. */
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="28" height="40" viewBox="0 0 28 40">'
+                + '<path d="M14 0C6.268 0 0 6.268 0 14c0 10.5 14 26 14 26S28 24.5 28 14C28 6.268 21.732 0 14 0z" fill="' + color + '"/>'
+                + '<circle cx="14" cy="14" r="6" fill="white"/></svg>';
+            const url = URL.createObjectURL(new Blob([svg], {type: 'image/svg+xml'}));
+
+            const marker = new kakao.maps.Marker({
+                position: pos,
+                map: gpsMap,
+                image: new kakao.maps.MarkerImage(url, new kakao.maps.Size(28, 40),
+                        { offset: new kakao.maps.Point(14, 40) })
+            });
+            gpsMarkers.push(marker);
+
+            const info = new kakao.maps.InfoWindow({
+                content: '<div style="padding:5px;font-size:12px;white-space:nowrap;">'
+                    + '<span style="color:' + color + ';font-weight:bold;">[' + type + ']</span><br>'
+                    + (name || '') + '<br>' + (address || '') + '</div>'
+            });
+            kakao.maps.event.addListener(marker, 'click', function () { info.open(gpsMap, marker); });
+        }
+
+        function clearGpsMarkers() {
+            gpsMarkers.forEach(function (m) { m.setMap(null); });
+            gpsMarkers = [];
         }
 
         $(document).ready(function() {
@@ -899,6 +1022,7 @@
                         document.getElementById("endDate2").value = info.dateStr;
                         fetchListData();
                         initDatas()
+                        loadDailyGps(info.dateStr);   // 그 날짜의 근태 위치
                     },
                     events: [] // 기본 이벤트는 빈 배열로 설정
                 });

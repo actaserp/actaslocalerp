@@ -327,6 +327,10 @@
                         {binding: 'fixflag',header: '마감', width: 70, align: 'center',visible: false},
                         {binding: 'row_num', header: '순번', width: 60, align: 'center'},
                         {binding: 'workymd', header: '일자', width: 100, align: 'center', isReadOnly: true },
+                        /* 같은 날 여러 근무행을 구분한다. 1=일반, 2 이상=퇴근 후 추가근무.
+                           저장·삭제가 이 값으로 행을 짚으므로 고칠 수 없게 둔다.
+                           이 값이 없던 때는 삭제가 그 날짜·사원의 행을 통째로 지웠다. */
+                        {binding: 'idx', header: '회차', width: 60, align: 'center', isReadOnly: true },
                         {binding: 'first_name', header: '사원명', width: 100, align: 'center' },
                         {binding: 'jik_id', header: '직위', width: 100, align: 'center' },
                         {binding: 'starttime', header: '출근', width: 100, align: 'center' },
@@ -1145,6 +1149,24 @@
                     function () { }
                 );
             });
+
+            /* 부서 콤보. select 는 있었지만 채우는 코드가 없어 늘 비어 있었고,
+               그래서 부서 필터가 아무 일도 하지 않았다. value 는 두 자리로 채운 Depart_id 다
+               (조회 SQL 이 LPAD(p."Depart_id",2,'0') 으로 비교한다). */
+            (function bindDepart() {
+                let res = AjaxUtil.getSyncData('/api/clock/DayMonthly/departList', {
+                    spjangcd: sessionStorage.getItem('spjangcd')
+                });
+                let rows = (res && res.data) ? res.data : [];
+                ['#depart', '#depart2'].forEach(function (sel) {
+                    let $s = $(sel).empty();
+                    if ($s.length === 0) return;
+                    $s.append($('<option>').val('').text('전체'));
+                    rows.forEach(function (r) {
+                        $s.append($('<option>').val(r.value).text(r.text));
+                    });
+                });
+            })();
 
             $('#work_division, #depart').change(function () {
                 // 값이 변경되었을 때 searchData 함수를 호출

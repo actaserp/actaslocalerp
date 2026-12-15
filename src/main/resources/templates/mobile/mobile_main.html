@@ -163,12 +163,22 @@
             </div>
           </div>
 
-          <!-- 출근시간 카드 -->
-          <div class="office-card">
-            <i class="fa-solid fa-stopwatch fa_xl" id="officeIcon"></i>
-            <div>
-              <div class="status">출근</div>
-              <div class="time" id="officeTime" style="font-weight: bold">오전 09:00</div>
+          <!-- 출근시간 / 중간보고 카드 -->
+          <div style="display: flex; gap: 8px;">
+            <div class="office-card" style="flex: 1;">
+              <i class="fa-solid fa-stopwatch fa_xl" id="officeIcon"></i>
+              <div>
+                <div class="status">출근</div>
+                <div class="time" id="officeTime" style="font-weight: bold">오전 09:00</div>
+              </div>
+            </div>
+            <!-- 중간보고를 올린 날만 보인다 (bindMidReport) -->
+            <div class="office-card" id="midCard" style="flex: 1; display: none;">
+              <i class="fa-solid fa-location-dot fa_xl" id="midIcon"></i>
+              <div>
+                <div class="status" style="font-size: 12px;">중간보고</div>
+                <div class="time" id="midTimeText" style="font-weight: bold">--:--</div>
+              </div>
             </div>
           </div>
 
@@ -184,14 +194,23 @@
             </div>
           </div>
 
+          <!-- 비고. 출근·중간보고·퇴근이 각각 따로 저장된다(remark / mid_remark / out_remark).
+               한 칸으로 돌려쓰므로 버튼을 누른 뒤에는 비운다 -->
+          <div style="margin: 8px 0;">
+            <input type="text" id="remarkInput" maxlength="50" placeholder="비고 (50자까지, 선택)"
+                   style="width: 100%; padding: 8px; box-sizing: border-box;">
+          </div>
+
           <!-- 버튼 -->
           <div class="btnArea">
             <div id="inside" style="display: none; gap: 13%; justify-content: center;">
               <button onclick="submitCommute('inOfficeIn')" class="office_btn" style=""><i class="fa-solid fa-briefcase fa_xl" style="color: #ffffff;"></i><br>사내출근</button>
               <button onclick="submitCommute('inOfficeOut')" class="office_btn" style="background-color: red;"><i class="fa-solid fa-person-walking fa-xl" style="color: #ffffff;"></i><br>사내퇴근</button>
             </div>
+            <!-- 왼쪽 버튼은 근무 중이면 「중간보고」로 바뀐다 (applyPrimaryButton).
+                 사내 버튼은 그대로다 — 사내 출퇴근은 좌표를 저장하지 않아 중간보고가 의미 없다. -->
             <div id="outside" style="display: none; gap: 13%; justify-content: center;">
-              <button onclick="submitCommute('outOfficeIn')" class="office_btn" style=""><i class="fa-solid fa-briefcase fa_xl" style="color: #ffffff;"></i><br>외부출근</button>
+              <button id="btnPrimary" onclick="onPrimaryButton()" class="office_btn" style=""><i class="fa-solid fa-briefcase fa_xl" style="color: #ffffff;"></i><br><span id="btnPrimaryText">외부출근</span></button>
               <button onclick="submitCommute('outOfficeOut')" class="office_btn" style="background-color: red;"><i class="fa-solid fa-person-walking fa_xl" style="color: #fafafa;"></i><br>외부퇴근</button>
             </div>
           </div>
@@ -201,14 +220,14 @@
   </div> <!-- //mobile-layout-contents end-->
 </div> <!-- //page-wrapper end-->
 <script src="https://dapi.kakao.com/v2/maps/sdk.js?appkey=52c2b8b80bd58f19004f0c727c024f75&libraries=services"></script>
+<!-- 좌표 수집·주소 변환은 gps.js 가 맡는다. kakao SDK 다음에 와야 한다.
+     geocoder / latitude / longitude / getGPSLocation / getAddressFromKakao 가 여기서 온다.
+     이 화면에 같은 이름을 다시 선언하면 안 된다(let 과 var 가 겹쳐 스크립트가 죽는다). -->
+<script th:src="@{/js/gps.js}"></script>
 <script type="text/javascript">
   // 현재 날짜 설정 (페이지 로딩 시 1회 설정)
   // 요일 이름 배열
   const weekDays = ["일", "월", "화", "수", "목", "금", "토"];
-  // GPS 변수
-  let geocoder;
-  let latitude = null;
-  let longitude = null;
 
   const updateDate = () => {
     const today = new Date();
@@ -304,6 +323,15 @@
         if (result != null) {
           document.getElementById('userInfo').textContent = result.data.Name +" "+ result.data.first_name +" "+ result.data.jik_id;
           document.getElementById('officeTime').textContent = result.data.inOfficeTime ? result.data.inOfficeTime : "--:--";
+
+          /* 중간보고 상태. 출근했고 아직 퇴근 안 했을 때만 왼쪽 버튼이 「중간보고」가 된다 */
+          const inT  = result.data.inOfficeTime;
+          const outT = result.data.outOfficeTime;
+          isWorking = !!(inT && String(inT).trim()) && !(outT && String(outT).trim());
+          midTime   = (result.data.midTime && String(result.data.midTime).trim()) || null;
+          applyPrimaryButton();
+          applyMidCard();
+
           // 근태구분값 바인드
           const selectElement = document.getElementById('selectWorkcd');
           const options = selectElement.options;
@@ -363,6 +391,290 @@
     window.location.reload(); // ✅ 페이지 새로고침
   }
 
+  // ─────────────────────────────────────────────────────────────
+  // 출퇴근 시도 기록
+  //
+  // 화면에서 막히면(위치정보 없음 등) 서버에 아무 흔적이 없어
+  // "아침에 눌렀는데 안 됐다" 는 문의를 확인할 수 없었다.
+  //
+  // 기록은 폰(localStorage)에 먼저 쌓고 서버로 보낸다. 로그인이 풀려 못 보낸 기록은
+  // 다시 로그인해 이 화면이 열릴 때 보낸다.
+  // ─────────────────────────────────────────────────────────────
+  const COMMUTE_TRACE_KEY = 'commuteTraceQueue';
+  const COMMUTE_TRACE_MAX = 100;
+  let commuteAttempt  = null;   // 지금 누른 버튼 {id, action, office, workym, workday}
+  let commuteFlushing = false;
+  let geoPermission   = null;   // granted / denied / prompt (지원 브라우저만)
+
+  function newAttemptId() {
+    try {
+      if (window.crypto && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+    } catch (e) { /* 구형 WebView */ }
+    return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+  }
+
+  function localIsoTime(d) {
+    const p = (n, l) => String(n).padStart(l || 2, '0');
+    const off = -d.getTimezoneOffset();
+    const sign = off >= 0 ? '+' : '-';
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate())
+      + 'T' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds())
+      + '.' + p(d.getMilliseconds(), 3)
+      + sign + p(Math.floor(Math.abs(off) / 60)) + ':' + p(Math.abs(off) % 60);
+  }
+
+  /** 그 순간 화면 상태 — 왜 막혔는지 판단하는 재료. 값은 gps.js 가 들고 있다 */
+  function commuteSnapshot() {
+    const now = Date.now();
+    const gpsErr = (typeof gpsLastError !== 'undefined') ? gpsLastError : null;
+    return {
+      gpsCoord:     latitude != null && longitude != null,
+      gpsAccuracyM: (typeof gpsAccuracy !== 'undefined' && gpsAccuracy != null) ? Math.round(gpsAccuracy) : null,
+      gpsFixAgoSec: (typeof gpsLastFixAt !== 'undefined' && gpsLastFixAt) ? Math.round((now - gpsLastFixAt) / 1000) : null,
+      gpsWatching:  (typeof gpsWatchId !== 'undefined') && gpsWatchId !== null,
+      gpsLastError: gpsErr ? {code: gpsErr.code, message: gpsErr.message, agoSec: Math.round((now - gpsErr.at) / 1000)} : null,
+      geoPermission: geoPermission,
+      address:    !!getGpsInfoText(),
+      officeTime: (document.getElementById('officeTime') || {}).textContent || null,
+      workcd:     (document.getElementById('selectWorkcd') || {}).value || '',
+      isHoly:     isHoly,
+      online:     navigator.onLine,
+      visibility: document.visibilityState
+    };
+  }
+
+  function commuteTrace(stage, extra) {
+    try {
+      const a = commuteAttempt || {};
+      const item = Object.assign({
+        _k:        newAttemptId(),
+        attemptId: a.id || null,
+        action:    a.action || null,
+        office:    a.office || null,
+        workym:    a.workym || null,
+        workday:   a.workday || null,
+        stage:     stage,
+        clientTime: localIsoTime(new Date()),
+        latitude:  latitude,
+        longitude: longitude,
+        gpsInfo:   getGpsInfoText()
+      }, extra || {});
+      item.detail = JSON.stringify(commuteSnapshot());
+
+      let q = [];
+      try { q = JSON.parse(localStorage.getItem(COMMUTE_TRACE_KEY) || '[]'); } catch (e) { q = []; }
+      q.push(item);
+      if (q.length > COMMUTE_TRACE_MAX) q = q.slice(q.length - COMMUTE_TRACE_MAX);
+      localStorage.setItem(COMMUTE_TRACE_KEY, JSON.stringify(q));
+    } catch (e) {
+      console.warn('출퇴근 기록 저장 실패', e);
+    }
+    /* 중간 단계(CLICK·REQUEST)는 폰에 쌓아만 두고, 결과가 정해진 단계에서 한 번에 보낸다
+       — 버튼 한 번에 전송 1회. 출퇴근 요청과 겹쳐 느려지지 않게. */
+    if (/^(BLOCK_|RESPONSE_|AJAX_ERROR)/.test(stage)) {
+      flushCommuteTrace();
+    }
+  }
+
+  function flushCommuteTrace() {
+    if (commuteFlushing) return;
+    let q = [];
+    try { q = JSON.parse(localStorage.getItem(COMMUTE_TRACE_KEY) || '[]'); } catch (e) { q = []; }
+    if (q.length === 0) return;
+
+    commuteFlushing = true;
+    const batch = q.slice(0, 50);
+    $.ajax({
+      url: withCtx('/api/mobile_main/commute_client_log'),
+      type: 'POST',
+      contentType: 'application/json',
+      dataType: 'json',
+      global: false,            // 로딩 오버레이·공통 에러 처리를 건드리지 않는다
+      timeout: 10000,
+      headers: {'X-CSRF-TOKEN': $('[name=_csrf]').val()},
+      data: JSON.stringify(batch)
+    }).done(function (res) {
+      // 로그인 화면 HTML 이 200 으로 오는 경우를 성공으로 보지 않는다
+      if (!res || typeof res !== 'object' || res.success !== true) return;
+      const sent = new Set(batch.map(b => b._k));
+      let now = [];
+      try { now = JSON.parse(localStorage.getItem(COMMUTE_TRACE_KEY) || '[]'); } catch (e) { now = []; }
+      localStorage.setItem(COMMUTE_TRACE_KEY, JSON.stringify(now.filter(x => !sent.has(x._k))));
+    }).always(function () {
+      commuteFlushing = false;
+    });
+  }
+
+  function commuteAjaxFailure(req, status, error) {
+    commuteTrace('AJAX_ERROR', {
+      message: 'HTTP ' + (req ? req.status : ''),
+      error: (status || '') + ' ' + (error || '') + ' ' + ((req && req.responseText) || '').slice(0, 300)
+    });
+    AjaxUtil.failureCallback(req, status, error);
+  }
+
+  // 화면이 열리면 전에 못 보낸 기록부터 보내고, 위치권한 상태를 알아둔다
+  $(function () {
+    flushCommuteTrace();
+    try {
+      if (navigator.permissions && navigator.permissions.query) {
+        navigator.permissions.query({name: 'geolocation'}).then(function (st) {
+          geoPermission = st.state;
+          st.onchange = function () { geoPermission = st.state; };
+        }).catch(function () { /* 미지원 */ });
+      }
+    } catch (e) { /* 미지원 */ }
+  });
+
+  // ─────────────────────────────────────────────────────────────
+  // 중간보고
+  //
+  // 외부 왼쪽 버튼을 「외부출근」 ↔ 「중간보고」로 바꾼다.
+  // 사내 버튼은 그대로다 — 사내 출퇴근은 좌표를 저장하지 않아(inflag='0') 의미가 없다.
+  // ─────────────────────────────────────────────────────────────
+  let isWorking = false;   // 출근했고 아직 퇴근 안 함. 이때만 중간보고가 가능하다
+  let midTime   = null;    // 오늘 등록된 중간보고 시각 'HH:mm' (다시 누르면 덮어쓴다)
+
+  function applyPrimaryButton() {
+    const text = document.getElementById('btnPrimaryText');
+    if (!text) return;
+
+    if (isWorking) {
+      text.textContent = '중간보고';
+      /* 버튼은 정사각형이라 '중간보고' 네 글자는 기본 크기로는 줄바꿈된다 */
+      text.style.fontSize = '0.95em';
+    } else {
+      // 출근 전이거나 퇴근을 마친 상태
+      text.textContent = '외부출근';
+      text.style.fontSize = '';
+    }
+  }
+
+  /** 중간보고 카드 — 올린 날만 보인다 */
+  function applyMidCard() {
+    const card = document.getElementById('midCard');
+    if (!card) return;
+    if (midTime) {
+      card.style.display = 'flex';
+      document.getElementById('midTimeText').textContent = midTime;
+    } else {
+      card.style.display = 'none';
+    }
+  }
+
+  function onPrimaryButton() {
+    if (isWorking) {
+      submitMidReport();
+    } else {
+      submitCommute('outOfficeIn');
+    }
+  }
+
+  function submitMidReport() {
+    const now  = new Date();
+    const year = now.getFullYear();
+    const mm   = String(now.getMonth() + 1).padStart(2, '0');
+    const dd   = String(now.getDate()).padStart(2, '0');
+
+    commuteAttempt = {
+      id: newAttemptId(), action: 'MID', office: 'outOfficeMid',
+      workym: year + mm, workday: dd
+    };
+    commuteTrace('CLICK');
+
+    // 하루 1건. 이미 있으면 확인을 받고 덮어쓴다 (이전 시각·위치는 남지 않는다)
+    if (midTime) {
+      commuteTrace('MID_CONFIRM');
+      Alert.confirm('',
+        '이미 ' + midTime + ' 에 중간보고가 등록되어 있습니다.\n현재 위치로 변경하시겠습니까?',
+        function () { commuteTrace('MID_OK'); callMidReport(year + mm, dd); },
+        function () { commuteTrace('MID_CANCEL'); });
+      return;
+    }
+    callMidReport(year + mm, dd);
+  }
+
+  function callMidReport(workym, workday) {
+    // 출근과 같은 순서로 막는다 — 좌표 → 주소
+    if (latitude == null || longitude == null) {
+      commuteTrace('BLOCK_GPS', {message: '위치정보를 불러오는 중입니다.'});
+      Alert.alert('', '위치정보를 불러오는 중입니다.\n잠시 후 다시 시도해주세요.', getGPSLocation);
+      return;
+    }
+    if (!getGpsInfoText()) {
+      commuteTrace('BLOCK_ADDRESS', {message: '주소정보를 불러오는 중입니다.'});
+      Alert.alert('', '주소정보를 불러오는 중입니다.\n잠시 후 다시 시도해주세요.', getGPSLocation);
+      return;
+    }
+
+    let data = {
+      'workym': workym,
+      'workday': workday,
+      'remark': document.getElementById('remarkInput').value.trim(),
+      'gpsInfo': getGpsInfoText(),
+      'latitude': latitude,
+      'longitude': longitude,
+      'attemptId': commuteAttempt.id
+    };
+
+    commuteTrace('REQUEST');
+    AjaxUtil.postAsyncData('/api/mobile_main/submitMidReport', data, function (result) {
+      if (result == null) {
+        commuteTrace('RESPONSE_NULL');
+        Alert.alert('', '오류가 발생하였습니다.');
+        return;
+      }
+      commuteTrace(result.success ? 'RESPONSE_OK' : 'RESPONSE_FAIL', {message: result.message || ''});
+      if (result.success) {
+        Alert.alert('', result.message, function () {
+          midTime = result.data || midTime;
+          // 다음에 누를 버튼(퇴근)에 이 비고가 따라가지 않도록 비운다
+          document.getElementById('remarkInput').value = '';
+          applyMidCard();
+          applyPrimaryButton();
+        });
+      } else {
+        Alert.alert('', result.message || '중간보고 등록에 실패하였습니다.');
+      }
+    }, commuteAjaxFailure);
+  }
+
+  /**
+   * 출근 전송. 일반 출근과 「추가근무 출근」이 같이 쓴다.
+   * 추가근무인지는 서버가 그 날의 마지막 행 상태로 판단한다 — 화면 값을 믿지 않는다.
+   */
+  function sendCommuteIn(office, year, month, date, weekNum) {
+    checkHoliday();
+    let data = {
+      'weekNum': weekNum,
+      'office': office,
+      'workym': year + month,
+      'workday': date,
+      'isHoly': isHoly,
+      'workcd': document.getElementById('selectWorkcd').value,
+      'latitude': latitude,
+      'longitude': longitude,
+      'gpsInfo' : getGpsInfoText(),   // 앞뒤 공백 없는 주소. 실패했으면 빈 문자열이다
+      'remark': document.getElementById('remarkInput').value.trim(),
+      'attemptId': commuteAttempt.id
+    };
+    let fnsuccess = function (result) {
+      if (result != null) {
+        commuteTrace(result.success ? 'RESPONSE_OK' : 'RESPONSE_FAIL', {message: result.message || ''});
+        if (result.success) {
+          Alert.alert('', result.message, reloadWindow);
+        } else {
+          Alert.alert('', result.message || "출근 등록에 실패하였습니다.");
+        }
+      } else {
+        commuteTrace('RESPONSE_NULL');
+        Alert.alert('', "오류가 발생하였습니다.");
+      }
+    };
+    commuteTrace('REQUEST');
+    AjaxUtil.postAsyncData('/api/mobile_main/submitCommute', data, fnsuccess, commuteAjaxFailure);
+  }
+
   // 출근/퇴근 등록(상태값에 따라 로직 변경)
   function submitCommute(office){
     const today = new Date();
@@ -372,53 +684,70 @@
     const weekDay = weekDays[today.getDay()];
     const weekNum = today.getDay();
     console.log('office tag : ', office)
+
+    // 버튼 한 번 = attempt_id 하나. 이 뒤의 모든 기록이 이 ID 로 묶인다
+    const isIn = office.trim() === 'inOfficeIn' || office.trim() === 'outOfficeIn';
+    commuteAttempt = {
+      id: newAttemptId(),
+      action: isIn ? 'IN' : 'OUT',
+      office: office.trim(),
+      workym: year + month,
+      workday: date
+    };
+    commuteTrace('CLICK');
+
       //출근 버튼클릭
     if(office.trim() === 'inOfficeIn' || office.trim() === 'outOfficeIn') {
       if(office.trim() === 'outOfficeIn'){
         if (document.getElementById('selectWorkcd').value === "") {
+          commuteTrace('BLOCK_WORKCD', {message: '근태구분을 선택하여주십시오'});
           Alert.alert('', '근태구분을 선택하여주십시오');
           return;
         }
-      }
-      if(document.getElementById('officeTime').textContent !== '--:--') {
-        Alert.alert('', '이미출근 하셨습니다.');
-      }else {
-        checkHoliday();
-        let _this = this;
-        let url = '/api/mobile_main/submitCommute'
-        let data = {
-          'weekNum': weekNum,
-          'office': office,
-          'workym': year + month,
-          'workday': date,
-          'isHoly': isHoly,
-          'workcd': document.getElementById('selectWorkcd').value,
-          'latitude': latitude,
-          'longitude': longitude,
-          'gpsInfo' : document.getElementById('gpsInfo').innerText
+        /* 외부출근만 막는다. 사내출근은 IP로 판정하고 주소를 저장하지 않는다.
+           새로고침하면 인앱브라우저의 위치 권한이 초기화돼 권한창이 다시 뜨므로
+           여기서는 재조회만 걸고 사용자가 다시 누르게 한다. */
+        if (latitude == null || longitude == null) {
+          commuteTrace('BLOCK_GPS', {message: '위치정보를 불러오는 중입니다.'});
+          Alert.alert('', '위치정보를 불러오는 중입니다.\n잠시 후 다시 시도해주세요.', getGPSLocation);
+          return;
         }
-        let fnsuccess = function (result) {
-          if (result != null) {
-            if (result.success) {
-              Alert.alert('', result.message, reloadWindow);
-            } else {
-              Alert.alert('', "출근 등록에 실패하였습니다.");
-            }
-          } else {
-            Alert.alert('', "오류가 발생하였습니다.");
-          }
-        };
-        AjaxUtil.postAsyncData(url, data, fnsuccess);
+        if (!getGpsInfoText()) {
+          // 좌표는 있어도 역지오코딩이 늦으면 주소가 빈 채로 저장된다
+          commuteTrace('BLOCK_ADDRESS', {message: '주소정보를 불러오는 중입니다.'});
+          Alert.alert('', '주소정보를 불러오는 중입니다.\n잠시 후 다시 시도해주세요.', getGPSLocation);
+          return;
+        }
       }
+      /* 이미 출근기록이 있는 경우.
+           · 아직 퇴근 전이면 중복 출근이라 막는다 (예전과 같다)
+           · 퇴근을 마쳤으면 추가근무다. 확인을 받고 보낸다 — 서버가 idx 를 하나 올려
+             새 행을 만든다. 실수로 눌렀을 때 행이 조용히 늘어나지 않게 반드시 물어본다. */
+      if(document.getElementById('officeTime').textContent !== '--:--') {
+        if (isWorking) {
+          commuteTrace('BLOCK_ALREADY_IN', {message: '이미출근 하셨습니다.'});
+          Alert.alert('', '이미출근 하셨습니다.');
+          return;
+        }
+        commuteTrace('OVERTIME_CONFIRM');
+        Alert.confirm('',
+          '이미 출근기록이 있습니다.\n추가근무 출근이신가요?',
+          function () { commuteTrace('OVERTIME_OK'); sendCommuteIn(office, year, month, date, weekNum); },
+          function () { commuteTrace('OVERTIME_CANCEL'); });
+        return;
+      }
+      sendCommuteIn(office, year, month, date, weekNum);
     }else{
       if(office.trim() === 'outOfficeOut'){
         if (document.getElementById('selectWorkcd').value === "") {
+          commuteTrace('BLOCK_WORKCD', {message: '근태구분을 선택하여주십시오'});
           Alert.alert('', '근태구분을 선택하여주십시오');
           return;
         }
       }
       // 퇴근버튼 클릭
       if(document.getElementById('officeTime').textContent === '--:--') {
+        commuteTrace('BLOCK_NO_IN', {message: '출근기록이 없습니다.'});
         Alert.alert('', '출근기록이 없습니다.');
       }else{
         console.log('office tag : ', office)
@@ -429,115 +758,55 @@
           'workym': year + month,
           'workday': date,
           'workcd': document.getElementById('selectWorkcd').value,
-          'gpsInfo' : document.getElementById('gpsInfo').innerText
+          'gpsInfo' : getGpsInfoText(),   // 앞뒤 공백 없는 주소. 실패했으면 빈 문자열이다
+          // 퇴근 위치도 남긴다. 외부퇴근이면 out_* 에 들어간다
+          'latitude': latitude,
+          'longitude': longitude,
+          'remark': document.getElementById('remarkInput').value.trim(),
+          'attemptId': commuteAttempt.id
         }
         let fnsuccess = function (result) {
+          if (result == null) {
+            commuteTrace('RESPONSE_NULL');
+            Alert.alert('', "오류가 발생하였습니다.");
+            return;
+          }
+          commuteTrace(result.success ? 'RESPONSE_OK' : 'RESPONSE_FAIL', {message: result.message || ''});
           if (result.success) {
             Alert.alert('', result.message, function() {
               window.location.href = 'mobile/commute_current';
             });
           } else {
-            Alert.alert('', "출근 등록에 실패하였습니다.");
+            Alert.alert('', "퇴근 등록에 실패하였습니다.");
           }
         };
-        AjaxUtil.postAsyncData(url, data, fnsuccess);
+        commuteTrace('REQUEST');
+        AjaxUtil.postAsyncData(url, data, fnsuccess, commuteAjaxFailure);
       }
     }
   }
 
-  // GPS 좌표를 가져오는 함수(kakaoMap version)
-  // 초기화 (한 번만 실행)
-  function initKakaoService() {
-    geocoder = new kakao.maps.services.Geocoder();
-  }
+  /* GPS 좌표 수집과 주소 변환은 gps.js 로 옮겼다.
+     여기에 있던 initKakaoService / getGPSLocation / getAddressFromKakao /
+     getGPSLocationSub / getAddressFromVWorld 는 모두 그쪽에 있다.
 
-  // GPS 좌표 가져오기
-  const getGPSLocation = () => {
-    console.log('GPS 메서드 진입');
+     옮긴 이유 세 가지.
+      1) 권한창 반복 — 아래 setInterval(updateIPAddress, 5000) 이 5초마다
+         getGPSLocation 을 다시 불렀고, getCurrentPosition 호출 하나하나가
+         별개의 권한 요청이라 네이버 인앱브라우저에서는 허용을 눌러도
+         5초 뒤 권한창이 또 떴다. gps.js 는 watchPosition 구독을 하나만 유지한다.
+      2) 좌표가 서버로 안 갔다 — 콜백 안에서 const latitude 를 다시 선언해
+         바깥 변수를 가려버려서, 출근 등록이 보내는 latitude/longitude 가
+         항상 null 이었다.
+      3) 안내 문구가 주소로 저장됐다 — 실패 시 gpsInfo 에 '위치정보를 조회할 수
+         없습니다.' 를 넣었고 그 문자열이 그대로 tb_pb201.address 에 들어갔다.
+         gps.js 는 실패 시 gpsInfo 를 건드리지 않고, 비어 있으면 아래 검증이 막는다. */
 
-    if (navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(
-              (position) => {
-                const latitude = position.coords.latitude;
-                const longitude = position.coords.longitude;
-
-                console.log(`GPS Coordinates: Lat ${latitude}, Lon ${longitude}`);
-
-                // 🔥 카카오로 주소 변환
-                getAddressFromKakao(latitude, longitude);
-              },
-              (error) => {
-                console.warn("GPS 접근 실패", error.message);
-                document.getElementById('gpsInfo').innerText = '위치정보를 조회할 수 없습니다.';
-              }
-      );
-    } else {
-      console.error("Geolocation 지원 안됨");
-    }
-  };
-
-  // 카카오 주소 변환
-  function getAddressFromKakao(lat, lon) {
-    const coord = new kakao.maps.LatLng(lat, lon);
-
-    geocoder.coord2Address(coord.getLng(), coord.getLat(), function(result, status) {
-
-      if (status === kakao.maps.services.Status.OK) {
-        const address = result[0].address.address_name;
-
-        console.log("주소:", address);
-
-        document.getElementById('gpsInfo').innerText = address;
-      } else {
-        console.error("주소 변환 실패");
-        document.getElementById('gpsInfo').innerText = '주소를 찾을 수 없습니다.';
-      }
-
-    });
-  }
-
-  // 초기 실행
-  window.onload = function () {
-    initKakaoService();
+  // 첫 진입 시 한 번 건다. 사내 IP 면 handleIPDisplay 가 호출하지 않으므로 여기서 받는다.
+  // 중복 호출은 gps.js 가 걸러낸다.
+  window.addEventListener('load', function () {
     getGPSLocation();
-  };
-
-  // vworld GPS  메서드
-  const getGPSLocationSub = () => {
-    console.log('GPS 메서드 진입')
-    if (navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(
-        (position) => {
-          latitude = position.coords.latitude;
-          longitude = position.coords.longitude;
-          console.log(`GPS Coordinates: Lat ${latitude}, Lon ${longitude}`);
-          getAddressFromVWorld(latitude, longitude);
-        },
-        (error) => {
-          console.warn("GPS 접근 실패, IP 기반 위치로 대체합니다.", error.message);
-          document.getElementById('gpsInfo').innerText = '위치정보를 조회할 수 없습니다.'
-        }
-      );
-    } else {
-      console.error("이 브라우저는 Geolocation을 지원하지 않습니다.");
-    }
-  };
-
-  function getAddressFromVWorld(lat, lon) {
-    let _this = this;
-    let url = '/api/mobile_main/switchAddress'
-    let data = {
-      'lat': lat,
-      'lon': lon
-    }
-    let fnsuccess = function (result) {
-      console.log("주소 : " , result.data)
-      document.getElementById('gpsInfo').innerText = result.data
-    };
-    AjaxUtil.postAsyncData(url, data, fnsuccess);
-  }
-
-
+  });
 
 </script>
 </body>

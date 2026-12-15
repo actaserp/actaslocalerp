@@ -77,16 +77,28 @@ public class MobileMainService {
         dicParam.addValue("username", username);
         dicParam.addValue("spjangcd", tenantId);
 
+        /* endtime·mid_time 도 같이 내린다.
+           화면이 「출근」 버튼을 「중간보고」로 바꿀지 판단하려면 퇴근했는지를 알아야 하고,
+           이미 올린 중간보고 시각을 버튼에 보여줘야 한다.
+
+           idx 가 가장 큰 행 하나만 본다. 추가근무가 있으면 같은 날 행이 여러 개라
+           정렬 없이 뽑으면 어느 행이 올지 알 수 없다 — 일반 근무 행이 올라오면
+           이미 퇴근한 것으로 보여 「중간보고」 버튼이 사라진다. */
         String sql = """
-                SELECT starttime,
-                workcd
+                SELECT t.starttime,
+                       t.endtime,
+                       t.mid_time,
+                       t.idx,
+                       t.workcd
                 FROM auth_user a
                 LEFT JOIN tb_pb201 t
                 ON t.personid = a.personid
                 WHERE a.username = :username
                 and t.spjangcd = :spjangcd
-                AND LPAD(EXTRACT(DAY FROM CURRENT_DATE)::TEXT, 2, '0') = workday
-                AND TO_CHAR(CURRENT_DATE, 'YYYYMM') = workym;
+                AND LPAD(EXTRACT(DAY FROM CURRENT_DATE)::TEXT, 2, '0') = t.workday
+                AND TO_CHAR(CURRENT_DATE, 'YYYYMM') = t.workym
+                ORDER BY t.idx DESC
+                LIMIT 1
         		""";
 
 

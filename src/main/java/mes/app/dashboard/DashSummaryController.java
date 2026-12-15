@@ -518,4 +518,39 @@ public class DashSummaryController {
 
         return result;
     }
+
+    /**
+     * 일일 근태 위치 — 대시보드 지도에 찍을 좌표.
+     *
+     * 관리자는 전원, 그 외는 본인 것만 본다. 근태 위치는 개인 위치정보라
+     * 아무나 전원 분을 보게 할 수 없다.
+     *
+     * @param date 'yyyy-MM-dd'. 캘린더에서 고른 날짜
+     */
+    @GetMapping("/readDailyGps")
+    public AjaxResult readDailyGps(
+            @RequestParam(value = "date", required = false) String date,
+            @RequestParam(value = "spjangcd", required = false) String spjangcd,
+            Authentication auth) {
+
+        AjaxResult result = new AjaxResult();
+        User user = (User) auth.getPrincipal();
+
+        if (spjangcd == null || spjangcd.isBlank()) spjangcd = user.getSpjangcd();
+        if (date == null || date.isBlank()) {
+            date = java.time.LocalDate.now().toString();
+        }
+
+        /* 전원 조회 권한 — superuser 이거나 관리자·마스터 그룹.
+           GuiController 와 같은 규칙으로 admin 계정은 항상 통과한다. */
+        boolean isMaster = Boolean.TRUE.equals(user.getSuperUser())
+                || "admin".equals(user.getUsername())
+                || (user.getUserProfile() != null
+                    && user.getUserProfile().getUserGroup() != null
+                    && Arrays.asList("1", "3").contains(
+                            String.valueOf(user.getUserProfile().getUserGroup().getId())));
+
+        result.data = this.dashSummaryService.getGpsList(spjangcd, date, isMaster ? null : user.getUsername());
+        return result;
+    }
 }

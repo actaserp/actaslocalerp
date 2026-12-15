@@ -413,9 +413,11 @@ public class RequestService {
         StringBuilder sql = new StringBuilder("""
             SELECT
                 up.*,
-                dp.\"Name\" as \"depName\"
+                dp.\"Name\" as \"depName\",
+                ug.\"Name\" as \"grpName\"
             FROM user_profile up
             LEFT JOIN depart dp ON up.\"Depart_id\" = dp.id
+            LEFT JOIN user_group ug ON up.\"UserGroup_id\" = ug.id
             LEFT JOIN auth_user au ON up.\"User_id\" = au.id
             LEFT JOIN person p ON au.\"personid\" = p.id
             WHERE 1=1
@@ -433,8 +435,9 @@ public class RequestService {
         }
 
         sql.append(" AND p.\"rtflag\" = '0' ");
-        sql.append(" AND up.\"UserGroup_id\" = 2 ");
-        sql.append(" ORDER BY up.\"User_id\" ASC");
+        // 본사담당 배정 대상 : 1=관리자, 2=사용자 (10=거래처 등 외부 계정은 제외)
+        sql.append(" AND up.\"UserGroup_id\" IN (1, 2) ");
+        sql.append(" ORDER BY up.\"UserGroup_id\" ASC, up.\"User_id\" ASC");
 
         List<Map<String, Object>> item = this.sqlRunner.getRows(String.valueOf(sql), dicParam);
 

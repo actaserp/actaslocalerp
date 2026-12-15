@@ -1,6 +1,7 @@
 package mes.app.mobile;
 
 import lombok.extern.slf4j.Slf4j;
+import mes.app.mobile.Service.CommuteLogService;
 import mes.app.mobile.Service.MobileMainService;
 import mes.app.transaction.service.MonthlyPurchaseListService;
 import mes.domain.entity.User;
@@ -39,6 +40,9 @@ public class MobileMainController {
     MobileMainService mobileMainService;
 
     @Autowired
+    CommuteLogService commuteLogService;
+
+    @Autowired
     private TB_PB201Repository tbPb201Repository;
 
     @Autowired
@@ -64,6 +68,9 @@ public class MobileMainController {
         if(timeInfo != null) {
             resultData.put("inOfficeTime", (String) timeInfo.get("starttime"));
             resultData.put("workcd", (String) timeInfo.get("workcd"));
+            // 중간보고 버튼 표시에 필요하다 — 퇴근했으면 중간보고를 올릴 수 없다
+            resultData.put("outOfficeTime", (String) timeInfo.get("endtime"));
+            resultData.put("midTime", (String) timeInfo.get("mid_time"));
         }
 
         result.data = resultData;
@@ -71,8 +78,78 @@ public class MobileMainController {
         return result;
     }
 
+    /**
+     * 중간보고 — 근무 중에 그 시각·위치를 남긴다.
+     *
+     * 하루 1건이다. 다시 누르면 덮어쓴다(이전 시각·위치는 남지 않는다).
+     * 출근행이 없거나 이미 퇴근했으면 거부한다 — 근무 중이 아닌 보고는 뜻이 없다.
+     */
+    @PostMapping("/submitMidReport")
+    public AjaxResult submitMidReport(
+            @RequestParam(value="workym", required=false) String workym,
+            @RequestParam(value="workday", required=false) String workday,
+            @RequestParam(value="remark", required=false) String remark,
+            @RequestParam(value="gpsInfo", required=false) String gpsInfo,
+            @RequestParam(value="latitude", required=false) String latitude,
+            @RequestParam(value="longitude", required=false) String longitude,
+            @RequestParam(value="attemptId", required=false) String attemptId,
+            HttpServletRequest request,
+            Authentication auth) {
+
+        return commuteLogService.record("MID", attemptId, request, auth,
+                "outOfficeMid", workym, workday, latitude, longitude, gpsInfo,
+                () -> doSubmitMidReport(workym, workday, remark, gpsInfo, latitude, longitude, request, auth));
+    }
+
+    private AjaxResult doSubmitMidReport(
+            String workym, String workday, String remark, String gpsInfo,
+            String latitude, String longitude,
+            HttpServletRequest request, Authentication auth) {
+
+        AjaxResult result = new AjaxResult();
+        User user = (User) auth.getPrincipal();
+        String spjangcd = user.getSpjangcd();
+
+        Map<String, Object> personInfo = mobileMainService.getPersonId(user.getUsername());
+        String perId = personInfo.get("personid").toString();
+        request.setAttribute(CommuteLogService.ATTR_SPJANGCD, spjangcd);
+        request.setAttribute(CommuteLogService.ATTR_PERSONID, perId);
+
+        /* 중간보고도 그 날의 가장 늦은 근무행에 붙인다 — 지금 진행 중인 근무가 대상이다 */
+        Optional<TB_PB201> found = tbPb201Repository
+                .findTopByIdSpjangcdAndIdWorkymAndIdWorkdayAndIdPersonidOrderByIdIdxDesc(
+                        spjangcd, workym, workday, Integer.valueOf(perId));
+        if (found.isEmpty() || found.get().getStarttime() == null || found.get().getStarttime().isEmpty()) {
+            result.success = false;
+            result.message = "출근기록이 없습니다.";
+            return result;
+        }
+
+        TB_PB201 entity = found.get();
+        if (entity.getEndtime() != null && !entity.getEndtime().isEmpty()) {
+            result.success = false;
+            result.message = "이미 퇴근처리 되었습니다.";
+            return result;
+        }
+
+        entity.setMidTime(LocalDateTime.now().toLocalTime().format(timeFormatter));
+        entity.setMidAddress(addr(gpsInfo));
+        entity.setMidLatitude(gpsCoord(latitude));
+        entity.setMidLongitude(gpsCoord(longitude));
+        entity.setMidRemark(cut50(remark));
+
+        tbPb201Repository.save(entity);
+
+        result.message = "중간보고가 등록되었습니다.";
+        result.data = entity.getMidTime();
+        return result;
+    }
+
     // 출근 메서드
     @Transactional
+    /* 출근 등록. 처리는 doSubmitCommute 가 하고, 이 메서드는 시도기록으로 감싸기만 한다.
+       기록을 처리 안쪽에 섞지 않은 이유 — 처리 중에 터진 예외까지 남겨야 하고(예전에는 500 이
+       나가고 아무 기록도 없었다), 성공 응답 뒤에 tb_pb201 을 다시 읽어 저장을 확인해야 한다. */
     @PostMapping("/submitCommute")
     public AjaxResult submitCommute(
             @RequestParam(value="weekNum") Integer weekNum,
@@ -84,8 +161,22 @@ public class MobileMainController {
             @RequestParam(value="latitude", required=false) String latitude,
             @RequestParam(value="longitude", required=false) String longitude,
             @RequestParam(value="gpsInfo", required=false) String gpsInfo,
+            @RequestParam(value="remark", required=false) String remark,
+            @RequestParam(value="attemptId", required=false) String attemptId,
             HttpServletRequest request,
             Authentication auth) {
+
+        return commuteLogService.record("IN", attemptId, request, auth,
+                office, workym, workday, latitude, longitude, gpsInfo,
+                () -> doSubmitCommute(weekNum, office, workym, workday, isHoly, workcd,
+                        latitude, longitude, gpsInfo, remark, request, auth));
+    }
+
+    private AjaxResult doSubmitCommute(
+            Integer weekNum, String office, String workym, String workday,
+            String isHoly, String workcd, String latitude, String longitude, String gpsInfo,
+            String remark,
+            HttpServletRequest request, Authentication auth) {
         AjaxResult result = new AjaxResult();
         // 일근태 테이블 초기화
         TB_PB201 tbPb201 = new TB_PB201();
@@ -99,6 +190,9 @@ public class MobileMainController {
         // 직원코드 조회 및 근무구분 조회
         Map<String, Object> personInfo = mobileMainService.getPersonId(username);
         String perId = personInfo.get("personid").toString();
+        /* 시도기록이 저장을 확인할 때 쓸 키. 처리가 끝난 뒤 이 키로 tb_pb201 을 다시 읽는다 */
+        request.setAttribute(CommuteLogService.ATTR_SPJANGCD, spjangcd);
+        request.setAttribute(CommuteLogService.ATTR_PERSONID, perId);
         String workType = String.format("%02d", Integer.parseInt(personInfo.get("PersonGroup_id").toString()));
         // 지각여부 확인 (근태설정 비교(jitime(지각)값 설정)) sttime 00:00
         LocalDateTime inOfficeTime = LocalDateTime.now();
@@ -107,12 +201,38 @@ public class MobileMainController {
         LocalTime sttimeParsed = LocalTime.parse(sttime, timeFormatter);
         LocalTime currentTime = inOfficeTime.toLocalTime();
 
+        /* 그 날의 가장 늦은 행을 본다. 추가근무를 하면 같은 날 행이 여러 개다. */
+        Optional<TB_PB201> searchtb201 = tbPb201Repository
+                .findTopByIdSpjangcdAndIdWorkymAndIdWorkdayAndIdPersonidOrderByIdIdxDesc(
+                        spjangcd, workym, workday, Integer.valueOf(perId));
+
+        /* 넣을 행의 idx 를 정한다.
+             · 행이 없다 → 1 (지금까지와 같다)
+             · 있는데 출근시간이 비어 있다 → 그 행을 쓴다 (연차 승인이 만들어 둔 빈 행 등)
+             · 있고 퇴근까지 마쳤다 → 추가근무다. idx 를 하나 올려 새 행을 만든다
+           마지막 경우가 아니면 예전과 결과가 같다. */
+        int idx = 1;
+        boolean overtimeIn = false;
+        if (searchtb201.isPresent()) {
+            TB_PB201 last = searchtb201.get();
+            boolean hasIn  = last.getStarttime() != null && !last.getStarttime().isEmpty();
+            boolean hasOut = last.getEndtime()   != null && !last.getEndtime().isEmpty();
+            int lastIdx = last.getId().getIdx() == null ? 1 : last.getId().getIdx();
+
+            if (hasIn && hasOut) {
+                idx = lastIdx + 1;
+                overtimeIn = true;
+                searchtb201 = Optional.empty();   // 기존 행을 덮지 않고 새로 만든다
+            } else {
+                idx = lastIdx;
+            }
+        }
+
         tbPb201Pk.setPersonid(Integer.valueOf(perId));
         tbPb201Pk.setSpjangcd(spjangcd);
         tbPb201Pk.setWorkday(workday);
         tbPb201Pk.setWorkym(workym);
-
-        Optional<TB_PB201> searchtb201 = tbPb201Repository.findById(tbPb201Pk);
+        tbPb201Pk.setIdx(idx);
 
         String formattedCurrentTime = currentTime.format(timeFormatter); // "HH:mm" 형식으로 포맷
         String inFlag = "";
@@ -127,7 +247,10 @@ public class MobileMainController {
                 inFlag = "0";
             } else {
                 inFlag = "1";
-                tbPb201.setAddress(gpsInfo);
+                tbPb201.setAddress(addr(gpsInfo));
+                // 좌표도 같이 남긴다. 주소만으로는 지도에 찍을 수 없다
+                tbPb201.setLatitude(gpsCoord(latitude));
+                tbPb201.setLongitude(gpsCoord(longitude));
             }
             tbPb201.setJitime(0);
         }else {
@@ -141,17 +264,24 @@ public class MobileMainController {
             } else {
                 inFlag = "1";
                 tbPb201.setWorkcd(workcd);
-                tbPb201.setAddress(gpsInfo);
+                tbPb201.setAddress(addr(gpsInfo));
+                tbPb201.setLatitude(gpsCoord(latitude));
+                tbPb201.setLongitude(gpsCoord(longitude));
             }
-            tbPb201.setJitime(Integer.parseInt(jitFlag));
+            /* 추가근무는 지각 판정을 하지 않는다. 기준 출근시간은 그 날 첫 출근에만 뜻이 있다 */
+            tbPb201.setJitime(overtimeIn ? 0 : Integer.parseInt(jitFlag));
         }
         tbPb201.setWorknum(weekNum);
         tbPb201.setId(tbPb201Pk);
         tbPb201.setHoliyn(isHoly);
         tbPb201.setStarttime(formattedCurrentTime);
         tbPb201.setInflag(inFlag);
+        /* 출근 비고. 비워 보내면 기존 값을 지우지 않는다 — 연차 승인이 넣어 둔 값이나
+           일별근태 화면에서 사람이 적은 값이 출근 한 번에 날아가면 안 된다. */
+        String inRemark = cut50(remark);
+        if (inRemark != null) tbPb201.setRemark(inRemark);
 
-        result.message = "출근등록이 완료되었습니다.";
+        result.message = overtimeIn ? "추가근무 출근이 등록되었습니다." : "출근등록이 완료되었습니다.";
         try {
             result.data = tbPb201Repository.save(tbPb201);
         }catch (Exception e){
@@ -161,16 +291,31 @@ public class MobileMainController {
         return result;
     }
     // 퇴근메서드
+    /* 퇴근 등록. 출근과 같은 이유로 시도기록이 감싼다 */
     @PostMapping("/modifyCommute")
-    public AjaxResult submitCommute(
+    public AjaxResult modifyCommute(
             @RequestParam(value="office") String office,
             @RequestParam(value="workym", required=false) String workym,
             @RequestParam(value="workday", required=false) String workday,
             @RequestParam(value="remark", required=false) String remark,
             @RequestParam(value="workcd", required=false) String workcd,
             @RequestParam(value="gpsInfo", required=false) String gpsInfo,
+            @RequestParam(value="latitude", required=false) String latitude,
+            @RequestParam(value="longitude", required=false) String longitude,
+            @RequestParam(value="attemptId", required=false) String attemptId,
             HttpServletRequest request,
             Authentication auth) {
+
+        return commuteLogService.record("OUT", attemptId, request, auth,
+                office, workym, workday, latitude, longitude, gpsInfo,
+                () -> doModifyCommute(office, workym, workday, remark, workcd, gpsInfo,
+                        latitude, longitude, request, auth));
+    }
+
+    private AjaxResult doModifyCommute(
+            String office, String workym, String workday, String remark, String workcd, String gpsInfo,
+            String latitude, String longitude,
+            HttpServletRequest request, Authentication auth) {
         AjaxResult result = new AjaxResult();
         User user = (User)auth.getPrincipal();
         String username = user.getUsername();
@@ -178,6 +323,9 @@ public class MobileMainController {
         // 직원코드 조회 및 근무구분 조회
         Map<String, Object> personInfo = mobileMainService.getPersonId(username);
         String perId = personInfo.get("personid").toString();
+        /* 시도기록이 저장을 확인할 때 쓸 키 */
+        request.setAttribute(CommuteLogService.ATTR_SPJANGCD, spjangcd);
+        request.setAttribute(CommuteLogService.ATTR_PERSONID, perId);
         String workType = String.format("%02d", Integer.parseInt(personInfo.get("PersonGroup_id").toString()));
 
         // 퇴근시간 조회(조퇴 확인) / 근무구분에 따른 정상퇴근시간 조회
@@ -189,16 +337,22 @@ public class MobileMainController {
         LocalTime currentTime = outOfficeTime.toLocalTime();
         String formattedCurrentTime = currentTime.format(timeFormatter); // "HH:mm" 형식으로 포맷
 
-        // 일근태 테이블 초기화
-        TB_PB201_PK tbPb201Pk = new TB_PB201_PK();
-        tbPb201Pk.setPersonid(Integer.valueOf(perId));
-        tbPb201Pk.setSpjangcd(spjangcd);
-        tbPb201Pk.setWorkday(workday);
-        tbPb201Pk.setWorkym(workym);
+        /* 퇴근은 그 날의 가장 늦은 근무행에 붙인다. 추가근무 중이면 그 행이다.
+           예전에는 키 네 컬럼으로 바로 찾았고 .get() 을 그대로 불러, 출근기록이 없으면
+           NoSuchElementException 으로 500 이 났다. */
+        Optional<TB_PB201> savedTbPb201 = tbPb201Repository
+                .findTopByIdSpjangcdAndIdWorkymAndIdWorkdayAndIdPersonidOrderByIdIdxDesc(
+                        spjangcd, workym, workday, Integer.valueOf(perId));
+        if (savedTbPb201.isEmpty()) {
+            result.success = false;
+            result.message = "출근기록이 없습니다.";
+            return result;
+        }
 
-        Optional<TB_PB201> savedTbPb201 = tbPb201Repository.findById(tbPb201Pk);
-        TB_PB201 entity = savedTbPb201.get();  // 값이 존재하면 꺼냄
+        TB_PB201 entity = savedTbPb201.get();
+        TB_PB201_PK tbPb201Pk = entity.getId();
         if(entity.getEndtime() != null && !entity.getEndtime().isEmpty()){
+            result.success = false;
             result.message = "이미 퇴근처리 되었습니다.";
             return result;
         }
@@ -214,9 +368,15 @@ public class MobileMainController {
             inFlag = "1";
             if (entity.getWorkcd() == null || entity.getWorkcd().isEmpty()) {
                 entity.setWorkcd(workcd); // 프론트에서 받은 workcd(외부코드 등)
-                entity.setAddress(gpsInfo);
             }
             // 이미 workcd 있으면 변경하지 않음
+
+            /* 퇴근 위치는 out_* 에 넣는다. 예전에는 workcd 가 비어 있을 때만 address 를
+               덮었다 — 출근 때 찍힌 주소를 밀어버리거나(workcd 가 비었을 때),
+               퇴근 위치를 아예 안 남기거나(workcd 가 있을 때) 둘 중 하나였다. */
+            entity.setOutAddress(addr(gpsInfo));
+            entity.setOutLatitude(gpsCoord(latitude));
+            entity.setOutLongitude(gpsCoord(longitude));
         }
         String today = workym + workday;
         // --- 유연근무 신청 여부 확인 ---
@@ -286,7 +446,9 @@ public class MobileMainController {
         entity.setId(tbPb201Pk);
         entity.setWorkyn(workyn);
         entity.setEndtime(formattedCurrentTime);
-        entity.setRemark(remark);
+        /* 퇴근 비고는 out_remark 로. 예전에는 remark 를 덮었는데 화면이 remark 를 보내지
+           않아 사실상 null 로 지워졌다 — 출근 비고나 일별근태에서 적은 값이 사라졌다. */
+        entity.setOutRemark(cut50(remark));
         entity.setInflag(inFlag);
         if (entity.getHoliyn().equals("0")) {
             if (isFlexibleWork) {
@@ -409,6 +571,35 @@ public class MobileMainController {
 
 
     // 시간대별 근무시간 계산 메서드 (휴식 시간 제외)
+    /**
+     * 좌표를 컬럼(varchar 30)에 넣을 수 있게 다듬는다.
+     *
+     * 화면이 못 잡은 좌표를 문자열 "null" 로 보내는 경우가 있다 (JS 의 null 이 그대로 폼에 실린다).
+     * 그게 저장되면 지도에서 좌표가 있는 것으로 오인된다. 빈 값은 null 로 둔다.
+     */
+    private static String gpsCoord(String v) {
+        if (v == null) return null;
+        String s = v.trim();
+        if (s.isEmpty() || "null".equalsIgnoreCase(s) || "undefined".equalsIgnoreCase(s)) return null;
+        return s.length() > 30 ? s.substring(0, 30) : s;
+    }
+
+    /** 주소 컬럼이 100자다. 빈 값은 null 로 둔다 (지도에서 주소가 있는 것으로 오인되지 않게) */
+    private static String addr(String v) {
+        if (v == null) return null;
+        String s = v.trim();
+        if (s.isEmpty() || "null".equalsIgnoreCase(s)) return null;
+        return s.length() > 100 ? s.substring(0, 100) : s;
+    }
+
+    /** 비고 컬럼이 50자다. 넘치면 저장 시점에 터지므로 잘라 넣는다 */
+    private static String cut50(String v) {
+        if (v == null) return null;
+        String s = v.trim();
+        if (s.isEmpty()) return null;
+        return s.length() > 50 ? s.substring(0, 50) : s;
+    }
+
     public static BigDecimal calculateTimeOverlap(LocalTime start, LocalTime end, LocalTime rangeStart, LocalTime rangeEnd, LocalTime restStart, LocalTime restEnd) {
         // 시간대 겹침 계산
         LocalTime actualStart = start.isBefore(rangeStart) ? rangeStart : start;

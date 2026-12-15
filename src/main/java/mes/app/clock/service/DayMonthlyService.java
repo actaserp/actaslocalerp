@@ -48,6 +48,10 @@ public class DayMonthlyService {
                 t.workday,
                 SUBSTRING(t.workym, 1, 4) || '-' || SUBSTRING(t.workym, 5, 2) || '-' || LPAD(t.workday, 2, '0') AS workymd,
                 p.id,
+                /* idx 를 내려주지 않아 화면이 행을 구분하지 못했다.
+                   저장은 전부 idx=1 로 가서 추가근무를 고치면 일반근무가 덮어써졌고,
+                   삭제는 그 날짜·사원의 행을 통째로 지웠다. */
+                t.idx,
                 t.worknum,
                 t.holiyn,
                 t.workyn,
@@ -74,6 +78,18 @@ public class DayMonthlyService {
                 t.remark,
                 t.fixflag,
                 t.address,
+                /* 좌표·중간보고·퇴근위치. 모바일 근태현황에서 카드를 눌러 지도를 띄울 때 쓴다.
+                   서버를 다시 부르지 않고 이 조회 결과를 그대로 쓴다.
+                   사내 출퇴근(inflag='0')은 좌표를 남기지 않아 전부 null 이다. */
+                t.latitude,
+                t.longitude,
+                t.mid_time,
+                t.mid_address,
+                t.mid_latitude,
+                t.mid_longitude,
+                t.out_address,
+                t.out_latitude,
+                t.out_longitude,
                 g."Value" AS group_name,
                 s."Value" as jik_id,
                 tp210.worknm as worknm,
@@ -124,6 +140,30 @@ public class DayMonthlyService {
     }
 
 
+    /**
+     * 부서 목록 — 일/월별 근태현황과 모바일 근태현황의 「부서」 콤보.
+     *
+     * 조회 SQL 이 {@code LPAD(p."Depart_id"::text, 2, '0') = :depart_id} 로 비교하므로
+     * value 도 두 자리로 채워 내린다. 그러지 않으면 한 자리 부서가 걸러지지 않는다.
+     *
+     * 이 콤보는 화면에 있었지만 채우는 코드가 없어 늘 비어 있었다. 그래서 부서 필터가
+     * 아무 일도 하지 않았다.
+     */
+    public List<Map<String, Object>> getDepartList(String spjangcd) {
+        MapSqlParameterSource paramMap = new MapSqlParameterSource();
+        paramMap.addValue("spjangcd", spjangcd);
+
+        String sql = """
+                SELECT LPAD(d.id::text, 2, '0') AS value,
+                       d."Name"                 AS text
+                  FROM depart d
+                 WHERE d.spjangcd = :spjangcd
+                 ORDER BY d."Name"
+                """;
+
+        return this.sqlRunner.getRows(sql, paramMap);
+    }
+
     public List<Map<String, String>> workcdList(String spjangcd) {
 
         MapSqlParameterSource dicParam = new MapSqlParameterSource();
@@ -173,7 +213,9 @@ public class DayMonthlyService {
         )
         SELECT
             ? AS workym,
-            COUNT(*) AS workday,
+            /* 근무일수. idx 가 생겨 같은 날 행이 여러 개일 수 있으므로 날짜를 세야 한다.
+               COUNT(*) 로 두면 추가근무를 한 날이 이틀로 잡힌다. */
+            COUNT(DISTINCT t.workday) AS workday,
             t.personid,
             0 AS fixflag,
             SUM(t.worktime),

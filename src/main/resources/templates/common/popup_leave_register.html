@@ -1,0 +1,387 @@
+<th:block th:fragment="popup_leave_register">
+    <style>
+        .lv-form .lv-row {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 12px;
+        }
+        .lv-form .lv-label {
+            width: 72px;
+            flex: 0 0 72px;
+            text-align: left;
+        }
+        .lv-form .lv-date { width: 140px; flex: 0 0 140px; }
+        .lv-form .lv-time { width: 96px;  flex: 0 0 96px; }
+        .lv-form .lv-tilde { flex: 0 0 auto; padding: 0 2px; }
+        .lv-form .lv-inline {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            white-space: nowrap;
+        }
+        .lv-form .lv-inline input[type=checkbox] { margin: 0; }
+        .lv-form .lv-sub { flex: 0 0 auto; margin-left: 14px; }
+        .lv-form .lv-note { color: #888; white-space: nowrap; }
+    </style>
+
+    <script type="text/x-tmpl" id="popupLeaveRegisterTemplate">
+
+        <div class="content_wrap popup">
+
+            <!-- 라벨을 왼쪽에 고정폭으로 두고 입력을 flex 로 흘린다.
+                 공통 .search-wrap / ul.date-box 를 쓰면 li 마다 여백이 붙어
+                 기간 줄이 모달 밖으로 밀려난다(종료시간이 잘리고 가로 스크롤이 생김). -->
+            <section class="section lv-form" style="padding: 14px 18px 0 18px;">
+
+                <div class="lv-row">
+                    <label class="lv-label" for="lvPerson">사원<span class="eq"></span></label>
+                    <select id="lvPerson" name="lvPerson" style="width: 200px;"></select>
+                </div>
+
+                <div class="lv-row">
+                    <label class="lv-label" for="lvWorkcd">휴가항목<span class="eq"></span></label>
+                    <select id="lvWorkcd" name="lvWorkcd" style="width: 200px;"></select>
+                    <label class="lv-inline">
+                        <input type="checkbox" id="lvYearflag" disabled>연차차감
+                    </label>
+                </div>
+
+                <div class="lv-row">
+                    <label class="lv-label">기간<span class="eq"></span></label>
+                    <input type="date" id="lvFrdate" class="lv-date" aria-label="시작일">
+                    <input type="time" id="lvSttime" class="lv-time" aria-label="시작시간">
+                    <span class="lv-tilde">~</span>
+                    <input type="date" id="lvTodate" class="lv-date" aria-label="종료일">
+                    <input type="time" id="lvEdtime" class="lv-time" aria-label="종료시간">
+                </div>
+
+                <div class="lv-row">
+                    <label class="lv-label" for="lvDaynum">사용일수<span class="eq"></span></label>
+                    <input type="number" id="lvDaynum" step="0.5" min="0" style="width: 90px;">
+                    <span class="lv-sub">연차잔여</span>
+                    <input type="text" id="lvRemain" readonly
+                           style="width: 80px; background:#f5f5f5; text-align:right;">
+                    <span id="lvRemainNote" class="lv-note"></span>
+                </div>
+
+                <div class="lv-row">
+                    <label class="lv-label" for="lvRemark">사유</label>
+                    <input type="text" id="lvRemark" maxlength="50" style="flex:1; min-width:0;"
+                           placeholder="50자까지">
+                </div>
+
+            </section>
+
+            <div class="popup-button">
+                <button type="button" class="btn-popup" id="btnLeaveSave"><span>등록</span></button>
+                <!-- 수정 모드에서만 보인다 -->
+                <button type="button" class="btn-popup" id="btnLeaveDelete" style="display:none;"><span>삭제</span></button>
+                <button type="button" class="btn-popup" id="modal-close-button"><span>닫기</span></button>
+            </div>
+        </div>
+    </script>
+
+    <script type="text/javascript">
+
+        /**
+         * 웹 휴가등록 팝업 — 관리자가 사원 대신 휴가를 넣는다.
+         *
+         * 모바일 휴가등록(mobile/attendance_submit.html)과 다른 점
+         *  - 대상 사원을 고른다. 모바일은 로그인한 본인으로 고정이다.
+         *  - 결재를 상신하지 않는다. tb_pb204 에 미확정으로만 들어가고,
+         *    확정은 「사원별 휴가확인」의 기존 「확인」 버튼이 한다.
+         *  - 휴가항목의 연차차감 여부·고정일수를 콤보에 미리 실어 두어
+         *    항목을 바꿀 때 서버에 다시 묻지 않는다.
+         */
+        class PopLeaveRegisterComponent {
+            constructor() {
+                this.modalContainer = null;   // 제목이 모드마다 달라 열 때 만든다
+                this.callback = null;
+                this.types = [];        // 휴가구분 목록 (workcd/worknm/yearflag/usenum)
+                this.remain = null;     // 선택한 사원의 잔여 정보
+                this.editId = null;     // 수정 모드일 때 tb_pb204.id. 등록 모드면 null
+            }
+
+            /** 휴가항목이 고정일수를 갖고 있으면(반차 0.5 등) 사용일수를 그 값으로 잠근다 */
+            isFixedDays(type) {
+                if (!type) return false;
+                let n = parseFloat(type.usenum);
+                return !isNaN(n) && n > 0 && n < 1;
+            }
+
+            currentType() {
+                let cd = $('#lvWorkcd').val();
+                return this.types.find(t => t.workcd === cd) || null;
+            }
+
+            /** 휴가항목 변경 — 연차차감 체크와 사용일수 고정 여부를 다시 맞춘다 */
+            onTypeChange() {
+                let type = this.currentType();
+                $('#lvYearflag').prop('checked', type && type.yearflag === '1');
+
+                if (this.isFixedDays(type)) {
+                    $('#lvDaynum').val(parseFloat(type.usenum).toFixed(1)).prop('readonly', true);
+                } else {
+                    $('#lvDaynum').prop('readonly', false);
+                    this.calcDays();
+                }
+            }
+
+            /**
+             * 날짜로 사용일수를 다시 센다. 달력일 기준이라 주말·공휴일을 빼지 않는다
+             * — 모바일 계산과 같게 두었다. 관리자가 직접 고칠 수 있다.
+             */
+            calcDays() {
+                if (this.isFixedDays(this.currentType())) return;
+
+                let fr = $('#lvFrdate').val();
+                let to = $('#lvTodate').val();
+                if (!fr || !to) return;
+
+                let diff = (new Date(to) - new Date(fr)) / 86400000;
+                if (isNaN(diff)) return;
+                $('#lvDaynum').val(diff < 0 ? '' : (diff + 1).toFixed(1));
+            }
+
+            /** 선택한 사원의 올해 잔여를 읽어 표시한다 */
+            loadRemain() {
+                let personid = $('#lvPerson').val();
+                this.remain = null;
+                $('#lvRemain').val('');
+                $('#lvRemainNote').text('');
+
+                if (!personid) return;
+
+                let res = AjaxUtil.getSyncData('/api/clock/member/remain', {
+                    personid: personid,
+                    spjangcd: sessionStorage.getItem('spjangcd')
+                });
+                if (!res || !res.data) return;
+
+                this.remain = res.data;
+
+                if (res.data.restnum === null || typeof res.data.restnum === 'undefined') {
+                    // 그 해 발생행이 아예 없는 사원 — 0 으로 보여주면 오해를 준다
+                    $('#lvRemain').val('-');
+                    $('#lvRemainNote').text(res.data.year + '년 연차 미생성');
+                    return;
+                }
+
+                $('#lvRemain').val(Number(res.data.restnum).toFixed(1));
+
+                let pending = Number(res.data.pendingdays || 0);
+                $('#lvRemainNote').text(pending > 0
+                    ? '미확정 신청 ' + pending.toFixed(1) + '일 별도'
+                    : '');
+            }
+
+            validate() {
+                if (!$('#lvPerson').val())  { Alert.alert('', '사원을 선택하세요.');   return false; }
+                if (!$('#lvWorkcd').val())  { Alert.alert('', '휴가항목을 선택하세요.'); return false; }
+
+                let fr = $('#lvFrdate').val(), to = $('#lvTodate').val();
+                if (!fr || !to) { Alert.alert('', '기간을 입력하세요.'); return false; }
+                if (fr > to)    { Alert.alert('', '시작일이 종료일보다 늦습니다.'); return false; }
+
+                let days = parseFloat($('#lvDaynum').val());
+                if (isNaN(days) || days <= 0) { Alert.alert('', '사용일수를 확인하세요.'); return false; }
+
+                return true;
+            }
+
+            /**
+             * 연차를 깎는 항목인데 잔여를 넘기면 확인만 받고 진행한다.
+             * 선사용·특별휴가 같은 예외를 관리자가 판단할 수 있어야 하므로 막지 않는다.
+             */
+            confirmAndSave() {
+                if (!this.validate()) return;
+
+                let _this = this;
+                let type = this.currentType();
+                let days = parseFloat($('#lvDaynum').val());
+                let rest = this.remain ? this.remain.restnum : null;
+
+                let over = type && type.yearflag === '1'
+                        && rest !== null && typeof rest !== 'undefined'
+                        && days > Number(rest);
+
+                let msg = over
+                    ? '연차잔여 ' + Number(rest).toFixed(1) + '일인데 '
+                      + days.toFixed(1) + '일을 등록합니다.\n계속하시겠습니까?'
+                    : '등록하시겠습니까?';
+
+                Alert.confirm('', msg, function () { _this.save(); }, function () { });
+            }
+
+            save() {
+                let _this = this;
+
+                let data = {
+                    personid: $('#lvPerson').val(),
+                    workcd:   $('#lvWorkcd').val(),
+                    frdate:   $('#lvFrdate').val(),
+                    sttime:   $('#lvSttime').val(),
+                    todate:   $('#lvTodate').val(),
+                    edtime:   $('#lvEdtime').val(),
+                    daynum:   $('#lvDaynum').val(),
+                    remark:   $('#lvRemark').val()
+                };
+
+                /* 수정은 사원을 바꾸지 않는다. 사원이 틀렸으면 지우고 다시 등록하는 것이 맞다
+                   — 사원이 바뀌면 연차 잔여도 다른 사람 것이 되므로 수정으로 처리하면 혼란스럽다. */
+                let url = '/api/clock/member/register';
+                if (this.editId) {
+                    url = '/api/clock/member/update';
+                    data.id = this.editId;
+                    delete data.personid;
+                }
+
+                AjaxUtil.postJsonData(url, data, function (res) {
+                    if (res && res.success) {
+                        Alert.alert('', res.message || '저장되었습니다.');
+                        if (typeof _this.callback === 'function') _this.callback();
+                        _this.close();
+                    } else {
+                        Alert.alert('', (res && res.message) ? res.message : '저장에 실패하였습니다.');
+                    }
+                });
+            }
+
+            /** 수정 모드에서만 — 이 휴가 1건을 지운다 */
+            remove() {
+                let _this = this;
+                if (!this.editId) return;
+
+                Alert.confirm('', '삭제하시겠습니까?', function () {
+                    AjaxUtil.postJsonData('/api/clock/member/delete', { id: _this.editId }, function (res) {
+                        if (res && res.success) {
+                            Alert.alert('', res.message || '삭제되었습니다.');
+                            if (typeof _this.callback === 'function') _this.callback();
+                            _this.close();
+                        } else {
+                            Alert.alert('', (res && res.message) ? res.message : '삭제에 실패하였습니다.');
+                        }
+                    });
+                }, function () { });
+            }
+
+            /**
+             * 등록 — 새 휴가를 넣는다.
+             * @param callback 성공 후 호출 — 호출한 화면에서 목록을 다시 읽는다
+             * @param personid 미리 선택해 둘 사원 (검색조건에서 고른 사원 등). 없으면 비워 둔다
+             */
+            show(callback, personid) {
+                this.open(callback, null, personid);
+            }
+
+            /**
+             * 수정 — 그리드에서 고른 행을 고친다.
+             * 확인된 건(fixflag='1')은 일별근태에 이미 반영돼 있어 서버가 거부한다.
+             * 여기서 먼저 막아 팝업을 열지 않는다.
+             * @param row 그리드 dataItem (id/personid/workcd/frdate/todate/sttime/edtime/daynum/remark/fixflag)
+             */
+            showEdit(callback, row) {
+                if (!row || !row.id) {
+                    Alert.alert('', '수정할 행을 선택하세요.');
+                    return;
+                }
+                if (row.fixflag === '1') {
+                    Alert.alert('', '확인된 휴가내역입니다.\n「확인취소」 후 수정할 수 있습니다.');
+                    return;
+                }
+                this.open(callback, row, row.personid);
+            }
+
+            /** 등록·수정 공통 — row 가 있으면 수정 모드 */
+            open(callback, row, personid) {
+                let _this = this;
+                this.callback = callback;
+                this.editId = row ? row.id : null;
+
+                this.modalContainer = new PopupDraggable(row ? '휴가수정' : '휴가등록');
+
+                let $content = $(tmpl('popupLeaveRegisterTemplate', {}));
+                /* 기간 줄(라벨 72 + 날짜 140×2 + 시간 96×2 + 여백)이 한 줄에 들어가는 폭 */
+                this.modalContainer.open({ width: 700, height: 400, $content });
+
+                /* 사원 콤보 — 공통콤보 person 이 아니라 전용 목록을 쓴다.
+                   공통콤보는 사업장·재직여부를 안 가려서 퇴직자와 사원이 아닌 행까지 올라온다.
+                   value 는 person.id (personid) 다. */
+                let pres = AjaxUtil.getSyncData('/api/clock/member/persons', {
+                    spjangcd: sessionStorage.getItem('spjangcd')
+                });
+                let $pp = $('#lvPerson').empty();
+                $pp.append($('<option>').val('').text('선택'));
+                ((pres && pres.data) ? pres.data : []).forEach(function (r) {
+                    $pp.append($('<option>').val(r.value).text(r.text));
+                });
+
+                // 휴가항목 콤보 — 연차차감 여부·고정일수까지 한 번에 받아 둔다
+                let res = AjaxUtil.getSyncData('/api/clock/member/leave_types', {
+                    spjangcd: sessionStorage.getItem('spjangcd')
+                });
+                this.types = (res && res.data) ? res.data : [];
+
+                let $wk = $('#lvWorkcd').empty();
+                $wk.append($('<option>').val('').text('선택'));
+                this.types.forEach(t => $wk.append($('<option>').val(t.workcd).text(t.worknm)));
+
+                if (row) {
+                    // ── 수정 모드 ──
+                    $('#lvWorkcd').val(row.workcd || '');
+                    $('#lvFrdate').val(this.toInputDate(row.frdate));
+                    $('#lvTodate').val(this.toInputDate(row.todate));
+                    $('#lvSttime').val(this.toInputTime(row.sttime));
+                    $('#lvEdtime').val(this.toInputTime(row.edtime));
+                    $('#lvDaynum').val(row.daynum != null ? Number(row.daynum).toFixed(1) : '');
+                    $('#lvRemark').val(row.remark || '');
+                    $('#lvYearflag').prop('checked', row.yearflag === '1');
+
+                    // 사원은 고정. 바꿔야 하면 지우고 다시 등록한다
+                    $('#lvPerson').val(String(row.personid)).prop('disabled', true);
+
+                    $('#btnLeaveSave').find('span').text('저장');
+                    $('#btnLeaveDelete').show().on('click', function () { _this.remove(); });
+                } else {
+                    // ── 등록 모드 ── 기간 기본값 = 오늘
+                    let now = new Date();
+                    let today = now.getFullYear() + '-'
+                              + String(now.getMonth() + 1).padStart(2, '0') + '-'
+                              + String(now.getDate()).padStart(2, '0');
+                    $('#lvFrdate').val(today);
+                    $('#lvTodate').val(today);
+                    $('#lvDaynum').val('1.0');
+
+                    if (personid) {
+                        $('#lvPerson').val(String(personid));
+                    }
+                }
+
+                this.loadRemain();
+
+                $('#lvPerson').on('change', function () { _this.loadRemain(); });
+                $('#lvWorkcd').on('change', function () { _this.onTypeChange(); });
+                $('#lvFrdate, #lvTodate').on('change', function () { _this.calcDays(); });
+
+                $('#btnLeaveSave').on('click', function () { _this.confirmAndSave(); });
+            }
+
+            /** 'yyyyMMdd' → 'yyyy-MM-dd'. input[type=date] 는 이 형식만 받는다 */
+            toInputDate(v) {
+                let s = String(v || '').replace(/[^0-9]/g, '');
+                return s.length === 8 ? s.substring(0, 4) + '-' + s.substring(4, 6) + '-' + s.substring(6, 8) : '';
+            }
+
+            /** 'HHmm' 또는 'HH:mm' → 'HH:mm'. 모바일 신청분과 웹 등록분의 형식이 다를 수 있다 */
+            toInputTime(v) {
+                let s = String(v || '').replace(/[^0-9]/g, '');
+                return s.length >= 4 ? s.substring(0, 2) + ':' + s.substring(2, 4) : '';
+            }
+
+            close() {
+                if (this.modalContainer) this.modalContainer.close();
+            }
+        }
+    </script>
+</th:block>

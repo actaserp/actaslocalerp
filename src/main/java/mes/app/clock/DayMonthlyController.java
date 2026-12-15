@@ -98,7 +98,11 @@ public class DayMonthlyController {
             String address= (String) item.get("address");
 
 
-            Optional<TB_PB201> optional = tbPb201Repository.findByIdSpjangcdAndIdWorkymAndIdWorkdayAndIdPersonid(spjangcd,workym, workday, id);
+            /* 화면이 보내준 idx 로 그 행만 찾는다.
+               예전에는 키 네 컬럼으로 찾아서, 추가근무 행을 고치면 일반근무 행이 덮어써졌다. */
+            Integer rowIdx = idxOf(item);
+            Optional<TB_PB201> optional =
+                    tbPb201Repository.findById(new TB_PB201_PK(spjangcd, workym, workday, id, rowIdx));
             TB_PB201 tbpb201;
 
 
@@ -111,6 +115,7 @@ public class DayMonthlyController {
                 pk.setWorkym(workym);
                 pk.setWorkday(workday);
                 pk.setPersonid(id);
+                pk.setIdx(rowIdx);
                 tbpb201.setId(pk);
                 tbpb201.setFixflag("0");
             }
@@ -283,7 +288,9 @@ public class DayMonthlyController {
             String address= (String) item.get("address");
 
 
-            Optional<TB_PB201> optional = tbPb201Repository.findByIdSpjangcdAndIdWorkymAndIdWorkdayAndIdPersonid(spjangcd,workym, workday, personid);
+            // 화면이 보내준 idx 로 그 행만 확정한다
+            Optional<TB_PB201> optional = tbPb201Repository
+                    .findById(new TB_PB201_PK(spjangcd, workym, workday, personid, idxOf(item)));
 
 
             if (optional.isPresent()) {
@@ -433,7 +440,8 @@ public class DayMonthlyController {
             String workday = (String) item.get("workday");
             Integer personid = ((Number) item.get("id")).intValue(); // 사번
 
-            TB_PB201_PK id = new TB_PB201_PK(spjangcd, workym, workday, personid);
+            // 확정취소도 화면이 고른 그 행만 되돌린다
+            TB_PB201_PK id = new TB_PB201_PK(spjangcd, workym, workday, personid, idxOf(item));
 
             Optional<TB_PB201> optional = tbPb201Repository.findById(id);
             if (optional.isPresent()) {
@@ -458,6 +466,14 @@ public class DayMonthlyController {
         List<Map<String, String>> list = dayMonthlyService.workcdList(spjangcd);
 
         result.data = list;
+        return result;
+    }
+
+    /* 부서 콤보. 화면에 select 는 있었지만 채우는 호출이 없어 늘 비어 있었다 */
+    @GetMapping("/departList")
+    public AjaxResult getDepartList(@RequestParam(value = "spjangcd") String spjangcd) {
+        AjaxResult result = new AjaxResult();
+        result.data = dayMonthlyService.getDepartList(spjangcd);
         return result;
     }
 
@@ -796,11 +812,14 @@ public class DayMonthlyController {
                     continue; // 숫자 변환 실패시 skip
                 }
 
+                /* 화면이 고른 그 행만 지운다.
+                   예전에는 idx 가 없어 그 날짜·사원의 행이 통째로 지워졌다. */
                 TB_PB201_PK pk = new TB_PB201_PK();
                 pk.setSpjangcd(spjangcd);
                 pk.setWorkym(workym);
                 pk.setWorkday(workday);
                 pk.setPersonid(id);
+                pk.setIdx(idxOf(item));
 
                 if(tbPb201Repository.existsById(pk)) {
                     tbPb201Repository.deleteById(pk);
@@ -842,6 +861,22 @@ public class DayMonthlyController {
         List<Map<String, Object>> items = this.dayMonthlyService.getPersonMonthDaily(startdate, personid, spjangcd);
         result.data = items;
         return result;
+    }
+
+    /**
+     * 화면이 보내준 근무행 번호(idx). 없거나 숫자가 아니면 1 로 본다.
+     *
+     * idx 는 2026-11-25 에 기본키로 들어갔다. 그 전에 저장된 행은 모두 1 이고,
+     * 화면이 값을 안 보내는 경우(캐시된 옛 화면 등)에도 1 로 보는 것이 예전 동작과 같다.
+     */
+    private static Integer idxOf(Map<String, Object> item) {
+        Object v = item.get("idx");
+        if (v instanceof Number) return ((Number) v).intValue();
+        try {
+            return Integer.valueOf(String.valueOf(v).trim());
+        } catch (Exception e) {
+            return 1;
+        }
     }
 
 }

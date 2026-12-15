@@ -733,4 +733,56 @@ public class DashSummaryService {
 
         return items;
     }
+
+    /**
+     * 일일 근태 위치 — 대시보드 지도에 찍을 좌표.
+     *
+     * 출근·중간보고·퇴근 세 지점을 한 행으로 내린다. tb_pb201 은 하루 한 행이라 조인이 없다.
+     * 좌표가 하나라도 있는 행만 내린다 — 사내 출퇴근(inflag='0')은 좌표를 저장하지 않으므로
+     * 자연히 빠진다.
+     *
+     * @param date     'yyyy-MM-dd'
+     * @param username 본인 것만 볼 때의 사번. 전원 조회면 null
+     */
+    public List<Map<String, Object>> getGpsList(String spjangcd, String date, String username) {
+
+        MapSqlParameterSource param = new MapSqlParameterSource();
+        param.addValue("spjangcd", spjangcd);
+        param.addValue("workym", date.substring(0, 7).replace("-", ""));
+        param.addValue("workday", date.substring(8, 10));
+        param.addValue("username", username);
+
+        String sql = """
+                SELECT t.personid,
+                       p."Name"      AS name,
+                       t.latitude,
+                       t.longitude,
+                       t.address,
+                       t.mid_latitude,
+                       t.mid_longitude,
+                       t.mid_address,
+                       t.mid_time,
+                       t.out_latitude,
+                       t.out_longitude,
+                       t.out_address,
+                       t.starttime,
+                       t.endtime,
+                       t.remark
+                  FROM tb_pb201 t
+                  LEFT JOIN person    p  ON p.id  = t.personid
+                  LEFT JOIN auth_user au ON au.personid = t.personid
+                 WHERE t.spjangcd = :spjangcd
+                   AND t.workym   = :workym
+                   AND t.workday  = :workday
+                   AND (
+                         (t.latitude     IS NOT NULL AND t.longitude     IS NOT NULL)
+                      OR (t.mid_latitude IS NOT NULL AND t.mid_longitude IS NOT NULL)
+                      OR (t.out_latitude IS NOT NULL AND t.out_longitude IS NOT NULL)
+                   )
+                   AND (:username IS NULL OR au.username = :username)
+                 ORDER BY p."Name"
+                """;
+
+        return this.sqlRunner.getRows(sql, param);
+    }
 }

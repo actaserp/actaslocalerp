@@ -43,6 +43,14 @@ public class MobileController {
         return "/mobile/attendance_modify";
     }
 
+    /* 근태현황 — 일별/월별. 웹 「일/월별 근태현황」을 모바일에서 보는 화면이고
+       조회 API 도 그쪽(/api/clock/DayMonthly/*)을 그대로 쓴다 */
+    @GetMapping("/commute_status")
+    public String commuteStatus(Model model) {
+        model.addAttribute("currentPage", "commute_status");
+        return "/mobile/commute_status";
+    }
+
     @Getter
     public class TempDto{
         private String username;

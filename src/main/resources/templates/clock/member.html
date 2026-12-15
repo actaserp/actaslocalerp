@@ -69,6 +69,38 @@
                 <div class="button-wrap">
                     <ul>
                         <li>
+                            <a class="btn btn-excell" title="휴가등록" id="btnLeaveAdd">
+                                <img th:src="@{/images/icon/ico-edit.svg}" alt="휴가등록 아이콘">
+                                휴가등록
+                            </a>
+                        </li>
+                        <li>
+                            <a class="btn btn-excell" title="수정" id="btnLeaveEdit">
+                                <img th:src="@{/images/icon/ico-edit.svg}" alt="수정 아이콘">
+                                수정
+                            </a>
+                        </li>
+                        <li>
+                            <a class="btn btn-delete" title="삭제" id="btnLeaveDel">
+                                <img th:src="@{/images/icon/ico-edit.svg}" alt="삭제 아이콘">
+                                삭제
+                            </a>
+                        </li>
+                        <li>
+                            <a class="btn btn-excell" title="엑셀양식" id="btnExcelTemplate">
+                                <img th:src="@{/images/icon/ico-edit.svg}" alt="엑셀양식 아이콘">
+                                엑셀양식
+                            </a>
+                        </li>
+                        <li>
+                            <a class="btn btn-excell" title="엑셀업로드" id="btnExcelUpload">
+                                <img th:src="@{/images/icon/ico-edit.svg}" alt="엑셀업로드 아이콘">
+                                엑셀업로드
+                            </a>
+                            <!-- 파일 선택창만 띄우는 입력. 화면에는 보이지 않는다 -->
+                            <input type="file" id="excelFile" accept=".xlsx,.xls" style="display:none;">
+                        </li>
+                        <li>
                             <a class="btn btn-excell" title="저장" id="btnSave">
                                 <img th:src="@{/images/icon/ico-edit.svg}" alt="저장 아이콘">
                                 확인
@@ -97,9 +129,27 @@
         <p>Copyrightⓒ 0000 corp. All rights reserved.</p>
     </footer>
 
+    <!-- 엑셀 일괄등록 미리보기. 바로 저장하지 않고 읽어들인 내용을 먼저 보여준다 -->
+    <script type="text/x-tmpl" id="excelPreviewTemplate">
+        <div class="content_wrap popup">
+            <div style="padding:10px 14px 6px; font-size:13px; color:#666;">
+                총 <strong id="excelPreviewCount">0</strong>건을 등록합니다. 내용을 확인 후 저장하세요.
+            </div>
+            <div class="container-fluid">
+                <div id="excelPreviewGrid" style="height:350px;"></div>
+            </div>
+            <div class="popup-button">
+                <button type="button" class="btn-popup" id="btnExcelSave"><span>저장</span></button>
+                <button type="button" class="btn-popup" id="modal-close-button"><span>닫기</span></button>
+            </div>
+        </div>
+    </script>
+
 </th:block>
 <th:block layout:fragment="scripts">
+    <script th:src="@{/resource/sheetjs/xlsx.full.min.js}"></script>
     <th:block th:replace="/common/columns_setting :: columns_setting"></th:block>
+    <th:block th:replace="/common/popup_leave_register :: popup_leave_register"></th:block>
     <script type="text/javascript">
         class MemberPage {
             constructor() {
@@ -196,6 +246,26 @@
                 new FlexGridContextMenu(this.grid);
                 this.grid.downloadFileName = '사원별휴가현황';
 
+            }
+
+            /** 커서가 놓인 행. 수정은 체크박스가 아니라 이 행을 본다 */
+            currentRow() {
+                let sel = this.grid.selection;
+                if (!sel || sel.row < 0 || sel.row >= this.grid.rows.length) return null;
+                return this.grid.rows[sel.row].dataItem;
+            }
+
+            /**
+             * 체크한 행 중 삭제할 수 있는 것의 id.
+             *
+             * 이 화면은 조회 직후 fixflag='1' 인 행을 자동으로 체크해 둔다(확인취소를 쉽게 하려고).
+             * 그래서 체크된 행을 그대로 삭제에 넘기면 "0건 삭제, 확인된 N건 제외" 만 나온다.
+             * 확인된 건은 여기서 빼고 넘긴다. 서버에도 같은 가드가 있다.
+             */
+            checkedIds() {
+                return this.grid.rows
+                    .filter(r => r.isSelected && r.dataItem && r.dataItem.fixflag !== '1')
+                    .map(r => r.dataItem.id);
             }
 
             searchMainData() {
@@ -307,11 +377,130 @@
         }
 
         let page = null;
+        let popLeaveRegister = null;
+
+        /* ── 엑셀 일괄등록 ────────────────────────────────────────────
+           양식은 사번(person."Code")으로 받는다. personid 는 사람이 알 수가 없다.
+           휴가항목 코드 목록을 양식 오른쪽에 같이 적어 둔다 — 코드를 외우게 하지 않기 위해서다.
+           연차여부는 서버가 tb_pb210 에서 다시 읽으므로 참고용이다. */
+        let excelData = [];
+        let excelPopup = null;
+
+        function downloadExcelTemplate() {
+            let header = ['사번', '휴가항목코드', '시작일', '종료일', '사용일수', '연차여부', '사유', '', '휴가항목 코드'];
+            let sample = ['220037', '08', '2026-12-01', '2026-12-01', '1', '1', '연차 사용', '', '04 - 반차'];
+            let codes = ['05 - 병가', '06 - 휴가', '08 - 연차', '09 - 훈련', '10 - 출장', '11 - 외근', '12 - 결근'];
+
+            let rows = [header, sample];
+            codes.forEach(function (c) { rows.push(['', '', '', '', '', '', '', '', c]); });
+
+            let ws = XLSX.utils.aoa_to_sheet(rows);
+            ws['!cols'] = [{wch:12},{wch:14},{wch:14},{wch:14},{wch:10},{wch:10},{wch:22},{wch:4},{wch:16}];
+            let wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, '휴가일괄등록');
+            XLSX.writeFile(wb, '휴가일괄등록_양식.xlsx');
+        }
+
+        /* 엑셀이 날짜를 어떻게 내주는지 일정하지 않다. Date 객체, 'yyyy-MM-dd',
+           SheetJS 가 raw:false 로 변환한 'M/D/YY' 세 가지가 다 올 수 있다. */
+        function excelDate(val) {
+            if (!val) return '';
+            if (val instanceof Date) {
+                return val.getFullYear() + '-'
+                     + String(val.getMonth() + 1).padStart(2, '0') + '-'
+                     + String(val.getDate()).padStart(2, '0');
+            }
+            let s = String(val).trim();
+            if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.substring(0, 10);
+            if (/^\d{8}$/.test(s)) return s.substring(0,4) + '-' + s.substring(4,6) + '-' + s.substring(6,8);
+            if (/^\d{1,2}\/\d{1,2}\/\d{2,4}$/.test(s)) {
+                let p = s.split('/');
+                let y = p[2].length === 2 ? '20' + p[2] : p[2];
+                return y + '-' + p[0].padStart(2, '0') + '-' + p[1].padStart(2, '0');
+            }
+            return s;
+        }
+
+        function handleExcelUpload(file) {
+            let reader = new FileReader();
+            reader.onload = function (e) {
+                let wb = XLSX.read(new Uint8Array(e.target.result), { type: 'array', cellDates: true });
+                let ws = wb.Sheets[wb.SheetNames[0]];
+                let rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: false });
+
+                if (rows.length < 2) {
+                    Alert.alert('', '데이터가 없습니다.');
+                    return;
+                }
+
+                // 머리글 제외. 사번이 빈 행은 양식의 코드 안내줄이라 걸러낸다
+                excelData = rows.slice(1)
+                    .filter(function (r) { return String(r[0] || '').trim() !== ''; })
+                    .map(function (r) {
+                        return {
+                            perid:    String(r[0] || '').trim(),
+                            workcd:   String(r[1] || '').trim(),
+                            frdate:   excelDate(r[2]),
+                            todate:   excelDate(r[3]),
+                            daynum:   String(r[4] || '').trim(),
+                            yearflag: String(r[5] || '0').trim(),
+                            remark:   String(r[6] || '').trim()
+                        };
+                    });
+
+                if (excelData.length === 0) {
+                    Alert.alert('', '유효한 데이터가 없습니다. 사번이 비어 있지 않은지 확인하세요.');
+                    return;
+                }
+                openExcelPreview();
+            };
+            reader.readAsArrayBuffer(file);
+        }
+
+        function openExcelPreview() {
+            let $content = $(tmpl('excelPreviewTemplate', {}));
+            excelPopup = new PopupDraggable('엑셀 일괄등록 미리보기');
+            excelPopup.open({ width: 900, height: 520, $content });
+
+            $('#excelPreviewCount').text(excelData.length);
+
+            new wijmo.grid.FlexGrid('#excelPreviewGrid', {
+                autoGenerateColumns: false,
+                isReadOnly: true,
+                headersVisibility: wijmo.grid.HeadersVisibility.Column,
+                columns: [
+                    {binding: 'perid',    header: '사번',       width:  90, align: 'center'},
+                    {binding: 'workcd',   header: '휴가항목',   width:  90, align: 'center'},
+                    {binding: 'frdate',   header: '시작일',     width: 120, align: 'center'},
+                    {binding: 'todate',   header: '종료일',     width: 120, align: 'center'},
+                    {binding: 'daynum',   header: '사용일수',   width:  90, align: 'center'},
+                    {binding: 'remark',   header: '사유',       width: '*', align: 'left'}
+                ],
+                itemsSource: new wijmo.collections.CollectionView(excelData)
+            });
+
+            $('#btnExcelSave').click(function () {
+                AjaxUtil.postJsonData('/api/clock/member/bulk_insert', {
+                    list: excelData,
+                    spjangcd: sessionStorage.getItem('spjangcd')
+                }, function (res) {
+                    if (res && res.success) {
+                        Alert.alert('', res.message);
+                        if (excelPopup) excelPopup.close();
+                        page.searchMainData();
+                    } else {
+                        // 한 건이라도 틀리면 서버가 전부 되돌린다. 틀린 행번호를 그대로 보여준다
+                        Alert.alert('', (res && res.message) ? res.message : '등록에 실패하였습니다.');
+                    }
+                });
+            });
+        }
 
         $(document).ready(function (e) {
             //yullinAuth.inspection();
             yullinAuth.removeWriteButton();
             page = new MemberPage();
+            popLeaveRegister = new PopLeaveRegisterComponent();
 
             AjaxUtil.fillSelectOptions($('#person_name'), 'person', 'choose', false);
             const now = new Date();
@@ -325,6 +514,57 @@
 
             $('#btnSearch').click(function (ex) {
                 page.searchMainData();
+            });
+
+            /* 휴가등록 — 모바일로 신청하지 못한 사원 몫을 관리자가 대신 넣는다.
+               tb_pb204 에 미확정으로만 들어가고, 확정은 「확인」 버튼이 한다.
+               검색조건에 사원이 지정돼 있으면 팝업에서 그 사원을 미리 골라 둔다. */
+            $('#btnLeaveAdd').click(function (e) {
+                popLeaveRegister.show(function () {
+                    page.searchMainData();
+                }, $('#person_name').val());
+            });
+
+            /* 수정 — 그리드에서 고른 한 행. 확인된 건은 팝업이 열리지 않는다 */
+            $('#btnLeaveEdit').click(function (e) {
+                popLeaveRegister.showEdit(function () {
+                    page.searchMainData();
+                }, page.currentRow());
+            });
+
+            // 행을 두 번 누르면 바로 수정 팝업
+            page.grid.hostElement.addEventListener('dblclick', function () {
+                popLeaveRegister.showEdit(function () {
+                    page.searchMainData();
+                }, page.currentRow());
+            });
+
+            /* 삭제 — 체크한 행 전부. 확인된 건은 서버가 건너뛰고 몇 건 제외했는지 알려준다 */
+            $('#btnLeaveDel').click(function (e) {
+                let ids = page.checkedIds();
+                if (ids.length === 0) {
+                    Alert.alert('', '삭제할 행을 선택하세요.\n확인된 건은 「확인취소」 후 삭제할 수 있습니다.');
+                    return;
+                }
+                Alert.confirm('', ids.length + '건을 삭제하시겠습니까?', function () {
+                    AjaxUtil.postJsonData('/api/clock/member/bulk_delete', { ids: ids }, function (res) {
+                        Alert.alert('', (res && res.message) ? res.message : '삭제에 실패하였습니다.');
+                        page.searchMainData();
+                    });
+                }, function () { });
+            });
+
+            $('#btnExcelTemplate').click(function (e) {
+                downloadExcelTemplate();
+            });
+
+            $('#btnExcelUpload').click(function (e) {
+                // 같은 파일을 다시 고를 수 있도록 비운 뒤 연다 (value 가 같으면 change 가 안 뜬다)
+                $('#excelFile').val('').click();
+            });
+
+            $('#excelFile').change(function (e) {
+                if (this.files && this.files[0]) handleExcelUpload(this.files[0]);
             });
 
             $('#btnSave').click(function (e) {
