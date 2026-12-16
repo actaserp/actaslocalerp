@@ -113,12 +113,10 @@ public class RequestCurrentService {
 
             if (perId != null) {
                 dicParam.addValue("asperid", perId.toString());
-                // 본사담당(정) 또는 본사담당(부)에 로그인 담당자가 있으면 조회 (미배정 건도 포함)
-                sql += " AND (a.\"aspernm\" = :aspernm OR a.\"aspernm\" IS NULL OR a.\"aspernm\" = '' OR a.\"asperid\" = :asperid"
-                     + " OR a.\"aspernm2\" = :aspernm OR a.\"asperid2\" = :asperid) ";
+                // 배정된 담당자(=로그인자) 기준 조회 (미배정 건도 포함)
+                sql += " AND (a.\"aspernm\" = :aspernm OR a.\"aspernm\" IS NULL OR a.\"aspernm\" = '' OR a.\"asperid\" = :asperid) ";
             } else {
-                sql += " AND (a.\"aspernm\" = :aspernm OR a.\"aspernm\" IS NULL OR a.\"aspernm\" = ''"
-                     + " OR a.\"aspernm2\" = :aspernm) ";
+                sql += " AND (a.\"aspernm\" = :aspernm OR a.\"aspernm\" IS NULL OR a.\"aspernm\" = '') ";
             }
         }
 

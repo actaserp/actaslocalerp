@@ -355,36 +355,9 @@ public class RequestService {
                 }
             }
 
-            // ✅ 자사담당자(부) → person 매핑 (OurManagerSub)
-            if (payload.get("OurManagerSub") != null && !payload.get("OurManagerSub").toString().isEmpty()) {
-                String managerName = payload.get("OurManagerSub").toString();
-
-                MapSqlParameterSource personParam = new MapSqlParameterSource();
-                personParam.addValue("name", managerName);
-
-                String personSql = """
-                    SELECT id, "Name"
-                    FROM person
-                    WHERE "Name" = :name
-                    """;
-
-                Map<String, Object> personData = this.sqlRunner.getRow(personSql, personParam);
-                if (personData != null) {
-                    Object personId = personData.get("id");
-                    Object personName = personData.get("Name");
-
-                    if (personId != null) {
-                        entity.setAsperid2(String.valueOf(Integer.parseInt(personId.toString())));
-                    }
-                    if (personName != null) {
-                        entity.setAspernm2(personName.toString());
-                    }
-                }
-            } else {
-                // 값이 비면 부담당 해제
-                entity.setAsperid2(null);
-                entity.setAspernm2(null);
-            }
+            // 본사담당은 정/부 중 택1(OurManager)만 저장. 부 전용 컬럼은 더 이상 사용하지 않음(미사용 유지)
+            entity.setAsperid2(null);
+            entity.setAspernm2(null);
 
             // 수정일자
             entity.setInputdate(new Timestamp(System.currentTimeMillis()));

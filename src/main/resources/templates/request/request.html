@@ -159,21 +159,12 @@
                             <dl>
                                 <dt>
                                     <label>
-                                        본사담당(정)<span class="eq"></span>
+                                        본사담당<span class="eq"></span>
                                     </label>
                                 </dt>
                                 <dd>
-                                    <input type="text" id="OurManager" name="OurManager" readonly>
-                                </dd>
-                            </dl>
-                            <dl>
-                                <dt>
-                                    <label>
-                                        본사담당(부)<span class="eq"></span>
-                                    </label>
-                                </dt>
-                                <dd>
-                                    <input type="text" id="OurManagerSub" name="OurManagerSub" readonly>
+                                    <!-- 정/부 중 선택 (정이 기본). 옵션은 거래처의 자사담당자(정/부)로 채워짐 -->
+                                    <select id="OurManager" name="OurManager" style=""></select>
                                 </dd>
                             </dl>
                         </div>
@@ -568,8 +559,7 @@
                     reqType: $('#reqType').val(),
                     scrNum: $('#scrNum').val(),
                     Code: $('#Code').val(),
-                    OurManager: $('#OurManager').val(),
-                    OurManagerSub: $('#OurManagerSub').val(),
+                    OurManager: $('#OurManager').val(), // 선택된 담당자(정 또는 부) 1명
                     content: content,
                     spjangcd: getSpjangcdFromSession(),
                 };
@@ -581,6 +571,28 @@
                     });
                     _this.saveRequestData(data);
                 });
+            }
+
+            // 본사담당 select 옵션 세팅 (정/부). selectedName 없으면 정(primary) 기본 선택
+            setManagerOptions(primary, sub, selectedName) {
+                const $sel = $('#OurManager');
+                $sel.empty();
+                if (primary) $sel.append('<option value="' + primary + '">' + primary + '</option>');
+                if (sub)     $sel.append('<option value="' + sub + '">' + sub + '</option>');
+                let sel = selectedName || primary || '';
+                if (sel && $sel.find('option').filter(function () { return this.value === sel; }).length === 0) {
+                    $sel.append('<option value="' + sel + '">' + sel + '</option>');
+                }
+                $sel.val(sel);
+            }
+
+            // 저장된 담당자 값을 select에 선택 (옵션 없으면 추가)
+            selectManager(name) {
+                const $sel = $('#OurManager');
+                if (name && $sel.find('option').filter(function () { return this.value === name; }).length === 0) {
+                    $sel.append('<option value="' + name + '">' + name + '</option>');
+                }
+                $sel.val(name || '');
             }
 
             // attachList 안의 새 파일(file 보유)을 순서대로 업로드하고 stored_name 채우기
@@ -698,6 +710,8 @@
                 // ✅ 첨부 목록 초기화
                 this.attachList = [];
                 this.renderFileList();
+                // ✅ 본사담당: 거래처 옵션은 유지하되 정(첫 옵션) 기본 선택
+                $('#OurManager').prop('selectedIndex', 0);
                 // 🔹 유지할 필드: 세션 기반 / 자동 바인딩된 정보
                 // 그대로 둠:
                 // #spNum
@@ -731,8 +745,7 @@
                         $('#reqType').val(data.reqtype || '');
                         $('#scrNum').val(data.scrnum || '');
                         $('#Code').val(data.Code || '');
-                        $('#OurManager').val(data.ourmanager || '');
-                        $('#OurManagerSub').val(data.ourmanagersub || '');
+                        _this.selectManager(data.ourmanager || ''); // 저장된 담당자 1명 선택
                         $('#spjangcd').val(data.spjangcd || '');
 
                         // ✅ 에디터 내용 복원
@@ -1014,8 +1027,8 @@
                             $('#cboCompanyHidden2').val(c.Code);
                             $('#telNum').val(c.TelNumber || '');
                             $('#Code').val(c.Code || '');
-                            $('#OurManager').val(c.OurManager || '');
-                            $('#OurManagerSub').val(c.OurManagerSub || '');
+                            // 거래처의 자사담당자(정/부)로 본사담당 select 옵션 구성, 정 기본 선택
+                            page.setManagerOptions(c.OurManager, c.OurManagerSub, null);
                         }
                         page.searchMain();
                     }
@@ -1036,14 +1049,14 @@
 
                     // 🚫 거래처가 아닐 경우 → readonly 속성 해제(사업자번호, 요청자, 본사담당)
                     if (res.data.UserGroup_id !== 10) {
-                        $("#spNum, #cboCompany2, #OurManager").prop("readonly", false);
+                        $("#spNum, #cboCompany2").prop("readonly", false);
                         // 거래처가 아닐경우 사업자번호,요청자 등 clear
                         $("#spNum").val(''); // 사업자번호
                         $("#cboCompanyHidden").val(''); // 업체코드
                         $("#reqPer").val(''); // 요청자
                         $("#cboCompany2").val(''); // 요청현황 업체명
                         $("#cboCompanyHidden2").val(''); // 요청현황 업체코드
-                        $("#OurManagerSub").val(''); // 본사담당(부)
+                        $("#OurManager").empty(); // 본사담당 옵션 초기화
                     } else {
                     }
                 },
@@ -1151,16 +1164,7 @@
                 page.showGetComp('cboCompany2');
             });
 
-            // 본사담당 input 클릭시 업체 검색 팝업 활성화
-            $('#OurManager').click(function (e) {
-                if ($(this).prop('readonly')) {
-                    e.preventDefault();
-                    e.stopImmediatePropagation(); // 다른 click 이벤트도 차단
-                    return false;
-                }
-
-                page.showGetComp('OurManager');
-            });
+            // 본사담당은 select(정/부 택1)로 동작 — 별도 팝업 핸들러 불필요
 
         })
 
