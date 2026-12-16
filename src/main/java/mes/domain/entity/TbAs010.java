@@ -35,7 +35,13 @@ public class TbAs010 {
     private String asperid; // 본사담당코드
 
     @Column(name = "aspernm", length = 30)
-    private String aspernm; // 본사담당자명
+    private String aspernm; // 본사담당자명 (정)
+
+    @Column(name = "asperid2", length = 30)
+    private String asperid2; // 본사담당코드 (부)
+
+    @Column(name = "aspernm2", length = 30)
+    private String aspernm2; // 본사담당자명 (부)
 
     @Column(name = "retitle", length = 100)
     private String retitle; // AS 접수제목

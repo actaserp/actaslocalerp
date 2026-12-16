@@ -117,6 +117,7 @@ public class CompanyController {
 			@RequestParam("PrintTradingName") String PrintTradingName,
 			//관리 정보
 			@RequestParam("our_manager") String ourManager,
+			@RequestParam(value="our_manager_sub", required=false) String ourManagerSub,
 			@RequestParam("sales_manager") String salesManager,
 			@RequestParam("first_trading_day") String firstTradingDay,
 			@RequestParam("purchase_sales_deadline") String purchaseSalesDeadline,
@@ -167,6 +168,7 @@ public class CompanyController {
 		company.setPrintTradingName(PrintTradingName);
 		//관리정보
 		company.setOurManager(ourManager);
+		company.setOurManagerSub(ourManagerSub);
 		company.setSalesManager(salesManager);
 		company.setFirstTradingDay(!StringUtils.isEmpty(firstTradingDay) ? Date.valueOf(firstTradingDay) : null);
 		company.setPurchaseSalesDeadline(purchaseSalesDeadline);

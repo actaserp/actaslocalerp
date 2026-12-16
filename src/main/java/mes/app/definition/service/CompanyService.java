@@ -45,6 +45,7 @@ public class CompanyService {
             , "PurchaseSalesDeadline" as purchase_sales_deadline
             , "LastTradingDay" as last_trading_day
             , "OurManager" as our_manager
+            , "OurManagerSub" as our_manager_sub
             , "SalesManager" as sales_manager
             , "SalesManagerPhone" as sales_manager_phone
             , "AccountManager" as account_manager
@@ -97,6 +98,7 @@ public class CompanyService {
             , "PurchaseSalesDeadline" as purchase_sales_deadline
             , "LastTradingDay" as last_trading_day
             , "OurManager" as our_manager
+            , "OurManagerSub" as our_manager_sub
             , "SalesManager" as sales_manager
             , "SalesManagerPhone" as sales_manager_phone
             , "AccountManager" as account_manager

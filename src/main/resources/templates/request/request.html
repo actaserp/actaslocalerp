@@ -159,11 +159,21 @@
                             <dl>
                                 <dt>
                                     <label>
-                                        본사담당<span class="eq"></span>
+                                        본사담당(정)<span class="eq"></span>
                                     </label>
                                 </dt>
                                 <dd>
                                     <input type="text" id="OurManager" name="OurManager" readonly>
+                                </dd>
+                            </dl>
+                            <dl>
+                                <dt>
+                                    <label>
+                                        본사담당(부)<span class="eq"></span>
+                                    </label>
+                                </dt>
+                                <dd>
+                                    <input type="text" id="OurManagerSub" name="OurManagerSub" readonly>
                                 </dd>
                             </dl>
                         </div>
@@ -171,13 +181,17 @@
                     <div class="" id="reqText">
                         <div class="webEdit" id="webEdit"></div>
                     </div>
-                    <div class="" id="fileBoxArea" style="display: flex; gap: 10px;">
-                        <input type="text" id="fileText" placeholder="파일 찾기">
-                        <input type="file" id="drawingFile" accept="application" style="display:none;" />
-                        <button type="button" class="btn-excellt" id="btnFile" name="btnFile"
-                                style="width: 100px; height: 36px;">
-                            파일선택
-                        </button>
+                    <!-- 첨부파일(여러 개) -->
+                    <div class="" id="fileBoxArea" style="display:flex; flex-direction:column; gap:8px;">
+                        <div style="display:flex; gap:10px; align-items:center;">
+                            <input type="file" id="drawingFile" multiple style="display:none;" />
+                            <button type="button" class="btn-excellt" id="btnFile" name="btnFile"
+                                    style="width: 110px; height: 36px;">
+                                파일추가
+                            </button>
+                            <span id="fileHint" style="color:#888; font-size:12px;">여러 개 첨부할 수 있습니다.</span>
+                        </div>
+                        <ul id="fileList" style="list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:4px;"></ul>
                     </div>
                 </section>
 <!--                요청현황 탭-->
@@ -424,6 +438,7 @@
             constructor() {
                 this.grid1 = null;
                 this.url = '/api/request';
+                this.attachList = []; // 요청 첨부파일 목록 [{stored_name, orig_name, file}]
 
 
                 this.viewData = new wijmo.collections.CollectionView();
@@ -554,37 +569,50 @@
                     scrNum: $('#scrNum').val(),
                     Code: $('#Code').val(),
                     OurManager: $('#OurManager').val(),
+                    OurManagerSub: $('#OurManagerSub').val(),
                     content: content,
                     spjangcd: getSpjangcdFromSession(),
                 };
 
-                let file = $('#drawingFile')[0].files[0];
-
-                if (file) {
-                    // ✅ AjaxUtil을 활용해 파일 업로드
-                    let formData = new FormData();
-                    formData.append('uploadFile', file);
-
-                    AjaxUtil.postFileAsyncData(
-                        '/api/request/uploadFile',
-                        formData,
-                        function (res) {
-                            if (res.success) {
-                                console.log("업로드 성공:", res.data);
-                                data.as_file = res.data;
-                                _this.saveRequestData(data);
-                            } else {
-                                Alert.alert('', '파일 업로드 실패: ' + res.message);
-                            }
-                        },
-                        function (req, status, error) {
-                            console.error('파일 업로드 실패:', req.responseText);
-                            Alert.alert('오류', '파일 업로드 중 오류가 발생했습니다 (' + req.status + ')');
-                        }
-                    );
-                } else {
+                // 새로 추가된 파일부터 업로드한 뒤 저장
+                _this.uploadNewFiles(0, function () {
+                    data.files = _this.attachList.map(function (it) {
+                        return { stored_name: it.stored_name, orig_name: it.orig_name };
+                    });
                     _this.saveRequestData(data);
+                });
+            }
+
+            // attachList 안의 새 파일(file 보유)을 순서대로 업로드하고 stored_name 채우기
+            uploadNewFiles(idx, done) {
+                const _this = this;
+                if (idx >= this.attachList.length) {
+                    done();
+                    return;
                 }
+                const item = this.attachList[idx];
+                if (item.stored_name || !item.file) {
+                    _this.uploadNewFiles(idx + 1, done);
+                    return;
+                }
+                let formData = new FormData();
+                formData.append('uploadFile', item.file);
+                AjaxUtil.postFileAsyncData(
+                    '/api/request/uploadFile',
+                    formData,
+                    function (res) {
+                        if (res.success) {
+                            item.stored_name = res.data;
+                            _this.uploadNewFiles(idx + 1, done);
+                        } else {
+                            Alert.alert('', '파일 업로드 실패: ' + res.message);
+                        }
+                    },
+                    function (req, status, error) {
+                        console.error('파일 업로드 실패:', req.responseText);
+                        Alert.alert('오류', '파일 업로드 중 오류가 발생했습니다 (' + req.status + ')');
+                    }
+                );
             }
 
 
@@ -606,6 +634,58 @@
                 });
             }
 
+            // 선택된 파일을 목록에 추가 (업로드는 저장 시점에)
+            addFiles(fileListObj) {
+                if (!fileListObj || fileListObj.length === 0) return;
+                for (let i = 0; i < fileListObj.length; i++) {
+                    const f = fileListObj[i];
+                    this.attachList.push({ stored_name: null, orig_name: f.name, file: f });
+                }
+                this.renderFileList();
+            }
+
+            // 목록에서 제거 (기존 저장파일이면 저장 시 서버에서 삭제됨)
+            removeFile(idx) {
+                if (idx >= 0 && idx < this.attachList.length) {
+                    this.attachList.splice(idx, 1);
+                    this.renderFileList();
+                }
+            }
+
+            // 첨부 목록 렌더링
+            renderFileList() {
+                const _this = this;
+                const $ul = $('#fileList');
+                $ul.empty();
+
+                if (!this.attachList.length) {
+                    $ul.append('<li style="color:#aaa; font-size:12px;">첨부파일 없음</li>');
+                    return;
+                }
+
+                this.attachList.forEach((item, idx) => {
+                    const name = item.orig_name || item.stored_name || '첨부파일';
+                    const isSaved = !!item.stored_name;
+                    const $li = $(`
+                        <li style="display:flex; gap:8px; align-items:center; border:1px solid #e5e5e5; border-radius:4px; padding:4px 8px;">
+                            <span style="width:20px; text-align:center; color:#888;">${idx + 1}</span>
+                            <span style="flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${$('<div>').text(name).html()}</span>
+                        </li>
+                    `);
+                    if (isSaved) {
+                        const $down = $('<button type="button" class="btn-excellt" style="height:28px;">다운로드</button>');
+                        $down.on('click', () => window.open('/api/request/downFile?fileName=' + encodeURIComponent(item.stored_name), '_blank'));
+                        $li.append($down);
+                    } else {
+                        $li.append('<span style="color:#2a7; font-size:12px;">새 파일</span>');
+                    }
+                    const $del = $('<button type="button" class="btn-excellt" style="height:28px;">삭제</button>');
+                    $del.on('click', () => _this.removeFile(idx));
+                    $li.append($del);
+                    $ul.append($li);
+                });
+            }
+
             clearForm() {
                 // 🔹 폼 전체 클리어 (유지 대상 제외)
                 $('#id').val('');
@@ -613,33 +693,11 @@
                 $('#title').val('');
                 $('#reqType').val('');
                 $('#scrNum').val('');
-                $('#fileText').val('');
                 $('#drawingFile').val('');
                 if (editor) editor.setHTML('');
-                // ✅ 파일 첨부 영역 완전 초기화
-                const $fileBox = $('#fileBoxArea');
-                $fileBox.html(`
-                    <div style="display: flex; gap: 10px; align-items: center;">
-                        <input type="text" id="fileText" placeholder="파일 찾기" readonly style="flex: 1;" />
-                        <input type="file" id="drawingFile" accept="application" style="display:none;" />
-                        <button
-                            type="button"
-                            class="btn-excellt"
-                            id="btnFile"
-                            name="btnFile"
-                            style="width: 100px; height: 36px; cursor:pointer;"
-                        >
-                            파일선택
-                        </button>
-                    </div>
-                `);
-
-                // ✅ 파일 선택 시 파일명 표시 이벤트 다시 연결
-                $(document).off('change.drawingFile').on('change.drawingFile', '#drawingFile', function() {
-                    const fileObj = this.files[0];
-                    if (!fileObj) return;
-                    $('#fileText').val(fileObj.name);
-                });
+                // ✅ 첨부 목록 초기화
+                this.attachList = [];
+                this.renderFileList();
                 // 🔹 유지할 필드: 세션 기반 / 자동 바인딩된 정보
                 // 그대로 둠:
                 // #spNum
@@ -674,6 +732,7 @@
                         $('#scrNum').val(data.scrnum || '');
                         $('#Code').val(data.Code || '');
                         $('#OurManager').val(data.ourmanager || '');
+                        $('#OurManagerSub').val(data.ourmanagersub || '');
                         $('#spjangcd').val(data.spjangcd || '');
 
                         // ✅ 에디터 내용 복원
@@ -684,87 +743,16 @@
                         // ✅ 탭 전환 (요청등록 탭으로 이동)
                         $('#listTabLink').trigger('click');
 
-                        // ✅ 탭 전환 완료 후 파일 표시/수정 가능 영역 구성
-                        setTimeout(() => {
-                            const $fileBox = $('#fileBoxArea'); // 확실한 선택자
-
-                            if (data.as_file && data.as_file.trim() !== '') {
-                                const fileName = data.as_file;
-
-                                // 기존 첨부 + 다운로드 + 파일변경 모두 가능하도록 구성
-                                $fileBox.html(`
-                                    <div style="display: flex; gap: 10px; align-items: center;">
-                                        <input
-                                            type="text"
-                                            id="fileText"
-                                            value="첨부파일 존재"
-                                            readonly
-                                            style="flex: 1; color:#333;"
-                                        />
-                                        <input type="file" id="drawingFile" accept="application" style="display:none;" />
-                                        <button
-                                            type="button"
-                                            class="btn-excellt"
-                                            id="btnDownload"
-                                            name="btnDownload"
-                                            style="width: 110px; height: 36px; cursor: pointer;"
-                                            data-filename="${fileName}"
-                                        >
-                                            다운로드
-                                        </button>
-                                        <button
-                                            type="button"
-                                            class="btn-excellt"
-                                            id="btnFile"
-                                            name="btnFile"
-                                            style="width: 100px; height: 36px; cursor:pointer;"
-                                        >
-                                            파일선택
-                                        </button>
-                                    </div>
-                                `);
-
-                                // 다운로드 이벤트 등록
-                                $('#btnDownload').on('click', function() {
-                                    const file = $(this).data('filename');
-                                    if (file) {
-                                        window.open('/api/request/downFile?fileName=' + encodeURIComponent(file), '_blank');
-                                    }
-                                });
-
-                                // 파일명 표시 (파일 변경 시)
-                                $(document).off('change.drawingFile').on('change.drawingFile', '#drawingFile', function() {
-                                    const fileObj = this.files[0];
-                                    if (!fileObj) return;
-                                    $('#fileText').val(fileObj.name);
-                                });
-
-                            } else {
-                                // 파일이 없을 때 기본 입력창 복원
-                                $fileBox.html(`
-                                    <div style="display: flex; gap: 10px; align-items: center;">
-                                        <input type="text" id="fileText" placeholder="파일 찾기" readonly style="flex: 1;" />
-                                        <input type="file" id="drawingFile" accept="application" style="display:none;" />
-                                        <button
-                                            type="button"
-                                            class="btn-excellt"
-                                            id="btnFile"
-                                            name="btnFile"
-                                            style="width: 100px; height: 36px; cursor:pointer;"
-                                        >
-                                            파일선택
-                                        </button>
-                                    </div>
-                                `);
-
-                                // 파일명 표시 (파일 선택 시)
-                                $(document).off('change.drawingFile').on('change.drawingFile', '#drawingFile', function() {
-                                    const fileObj = this.files[0];
-                                    if (!fileObj) return;
-                                    $('#fileText').val(fileObj.name);
+                        // ✅ 기존 첨부 목록 로드
+                        _this.attachList = [];
+                        AjaxUtil.getAsyncData('/api/request/fileList', { asid: data.id }, function (fres) {
+                            if (fres && fres.data) {
+                                _this.attachList = fres.data.map(function (f) {
+                                    return { stored_name: f.stored_name, orig_name: f.orig_name, file: null };
                                 });
                             }
-                        }, 200); // 탭 렌더 완료 후 실행
+                            _this.renderFileList();
+                        });
                     }
                 });
             }
@@ -998,6 +986,7 @@
 
         $(document).ready(function (e) {
             page = new SalesList();
+            page.renderFileList();
 
             // ✅ 세션에서 로그인 정보 불러오기
             const userId = sessionStorage.getItem('userid');     // 사업자번호
@@ -1026,6 +1015,7 @@
                             $('#telNum').val(c.TelNumber || '');
                             $('#Code').val(c.Code || '');
                             $('#OurManager').val(c.OurManager || '');
+                            $('#OurManagerSub').val(c.OurManagerSub || '');
                         }
                         page.searchMain();
                     }
@@ -1053,6 +1043,7 @@
                         $("#reqPer").val(''); // 요청자
                         $("#cboCompany2").val(''); // 요청현황 업체명
                         $("#cboCompanyHidden2").val(''); // 요청현황 업체코드
+                        $("#OurManagerSub").val(''); // 본사담당(부)
                     } else {
                     }
                 },
@@ -1173,21 +1164,11 @@
 
         })
 
-        // 파일첨부 저장 로직
-        $('#drawingFile').on('change', function() {
-            const file = this.files[0];
-            // 파일이 선택되지 않은 경우
-            if (!file) return;
-
-            // 파일명 표시
-            document.getElementById('fileText').value = file.name;
-        });
-
-        // 파일 선택 시 파일명 표시 (위임 방식)
+        // 파일 선택 시 첨부 목록에 추가 (여러 개 가능)
         $(document).on('change', '#drawingFile', function() {
-            const file = this.files[0];
-            if (!file) return;
-            $('#fileText').val(file.name);
+            if (!this.files || this.files.length === 0) return;
+            if (page) page.addFiles(this.files);
+            this.value = ''; // 같은 파일 다시 선택 가능하도록 초기화
         });
 
         // 삭제 버튼 클릭 이벤트

@@ -94,7 +94,10 @@ public class Company extends AbstractAuditModel {
 	Date lastTradingDay;
 	
 	@Column(name="\"OurManager\"")
-	String ourManager;
+	String ourManager; // 자사담당자 (정)
+
+	@Column(name="\"OurManagerSub\"")
+	String ourManagerSub; // 자사담당자 (부)
 	
 	@Column(name="\"SalesManager\"")
 	String salesManager;

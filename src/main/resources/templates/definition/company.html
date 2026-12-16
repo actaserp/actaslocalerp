@@ -28,7 +28,8 @@
             list-style: none;
         }
 
-        #getPersonId {
+        #getPersonId,
+        #getPersonSubId {
             color: white !important;
         }
 
@@ -332,27 +333,28 @@
                                 <form id="manageForm">
                                     <table class="write-table">
                                         <caption style="text-align: left; margin-bottom: 8px;">상세테이블</caption>
-                                        <col class="wp12">
-                                        <col class="wp20">
-                                        <col class="wp15">
-                                        <col class="wp18">
+                                        <col class="wp19">
+                                        <col class="wp32">
+                                        <col class="wp19">
+                                        <col class="wp32">
                                         <tbody>
                                         <tr>
                                             <th>
-                                                <label for="our_manager">자사담당자</label>
+                                                <label for="our_manager">자사담당자(정)</label>
                                             </th>
                                             <td>
                                                 <input type="text" id="our_manager" name="our_manager"
-                                                       style="width: 56%;">
+                                                       style="width: 52%;">
                                                 <a class="btn btn-navy" title="자료가져오기" id="getPersonId">직원등록</a>
                                             </td>
 
                                             <th>
-                                                <label for="sales_manager">영업담당자</label>
+                                                <label for="our_manager_sub">자사담당자(부)</label>
                                             </th>
                                             <td>
-                                                <input type="text" id="sales_manager" name="sales_manager"
-                                                       style="width: 100%;">
+                                                <input type="text" id="our_manager_sub" name="our_manager_sub"
+                                                       style="width: 49%;">
+                                                <a class="btn btn-navy" title="자료가져오기" id="getPersonSubId">직원등록</a>
                                             </td>
 
 
@@ -360,12 +362,23 @@
 
                                         <tr>
                                             <th>
+                                                <label for="sales_manager">영업담당자</label>
+                                            </th>
+                                            <td>
+                                                <input type="text" id="sales_manager" name="sales_manager"
+                                                       style="width: 100%;">
+                                            </td>
+                                            <th>
                                                 <label for="sales_manager_phone">영업담당자<br>연락처</label>
                                             </th>
                                             <td>
                                                 <input type="text" style="width: 100%;" id="sales_manager_phone" class="phone-format"
                                                        name="sales_manager_phone">
                                             </td>
+                                        </tr>
+
+                                        <tr>
+
                                             <th>
                                                 <label for="account_manager">계산서담당자</label>
                                             </th>
@@ -374,9 +387,6 @@
                                                        name="account_manager">
                                             </td>
 
-
-                                        </tr>
-                                        <tr>
                                             <th>
                                                 <label for="account_manager_phone">계산서담당자<br>연락처</label>
                                             </th>
@@ -384,11 +394,14 @@
                                                 <input type="text" id="account_manager_phone" name="account_manager_phone" class="phone-format"
                                                        style="width: 100%;">
                                             </td>
+                                        </tr>
+                                        <tr>
+
 
                                             <th>
                                                 <label for="invoiceEmail">계산서담당자<br>이메일</label>
                                             </th>
-                                            <td>
+                                            <td colspan="3">
                                                 <input type="text" id="invoiceEmail" name="invoiceEmail"
                                                        style="width: 100%;">
                                             </td>
@@ -1507,11 +1520,12 @@
             }
 
 
-            showGetPerson() {
+            showGetPerson(targetId) {
                 let _this = this;
                 let viewdata4;
                 let theGrid4;
                 let selectedItem = null;
+                let $target = $('#' + (targetId || 'our_manager')); // 선택 결과가 들어갈 입력칸
 
                 let content = tmpl('getPersonTemplate', {});
                 let $content = $(content);
@@ -1591,7 +1605,7 @@
 
                 $content.find('#btnAccountSave').click(() => {
                     if (selectedItem) {
-                        $('#our_manager').val(selectedItem.name);
+                        $target.val(selectedItem.name);
                         popContainer.close();
                     }/* else {
                         Alert.alert('', '사번을 선택해주세요.');
@@ -1604,7 +1618,7 @@
                         return false;
                     }
                     const selectedItem = items[0];
-                    $('#our_manager').val(selectedItem.name);
+                    $target.val(selectedItem.name);
                     popContainer.close();
                 });
 
@@ -1823,7 +1837,10 @@
             });
 
             $('#getPersonId').click(function (e) {
-                page.showGetPerson();
+                page.showGetPerson('our_manager');
+            });
+            $('#getPersonSubId').click(function (e) {
+                page.showGetPerson('our_manager_sub');
             });
 
             page.searchMainData1();

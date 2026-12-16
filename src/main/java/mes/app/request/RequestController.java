@@ -320,6 +320,49 @@ public class RequestController {
         }
     }
 
+    // 요청 첨부파일 목록 (순서대로)
+    @GetMapping("/fileList")
+    public AjaxResult fileList(@RequestParam("asid") Integer asid) {
+        AjaxResult result = new AjaxResult();
+        result.data = requestService.getAttachments(asid);
+        return result;
+    }
+
+    // 첨부파일 미리보기 (브라우저 inline 표시)
+    @GetMapping("/previewFile")
+    public ResponseEntity<Resource> previewFile(@RequestParam("fileName") String fileName) {
+        try {
+            // 경로 탈출 방지: 파일명만 허용
+            if (fileName == null || fileName.contains("/") || fileName.contains("\\") || fileName.contains("..")) {
+                return ResponseEntity.badRequest().build();
+            }
+
+            File file = new File("C:/temp/as_request/files/" + fileName);
+            if (!file.exists()) {
+                return ResponseEntity.status(HttpStatus.NOT_FOUND).build();
+            }
+
+            Resource resource = new FileSystemResource(file);
+
+            String contentType = Files.probeContentType(file.toPath());
+            if (contentType == null) contentType = "application/octet-stream";
+
+            String encodedName = URLEncoder.encode(file.getName(), StandardCharsets.UTF_8)
+                    .replaceAll("\\+", "%20");
+
+            return ResponseEntity.ok()
+                    .contentType(MediaType.parseMediaType(contentType))
+                    .header(HttpHeaders.CONTENT_DISPOSITION,
+                            "inline; filename*=UTF-8''" + encodedName)
+                    .header(HttpHeaders.CONTENT_LENGTH, String.valueOf(file.length()))
+                    .body(resource);
+
+        } catch (Exception e) {
+            log.error("❌ 파일 미리보기 실패", e);
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
+        }
+    }
+
     // 거래처 검색 팝업조회
     @GetMapping("/getComp")
     public AjaxResult getComp(

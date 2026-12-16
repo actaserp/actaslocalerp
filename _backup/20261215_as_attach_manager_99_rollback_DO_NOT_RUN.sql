@@ -1,0 +1,7 @@
+-- [99] 롤백 — 데이터 손실 주의, 꼭 필요할 때만
+BEGIN;
+ALTER TABLE tb_as010 DROP COLUMN IF EXISTS aspernm2;
+ALTER TABLE tb_as010 DROP COLUMN IF EXISTS asperid2;
+ALTER TABLE company  DROP COLUMN IF EXISTS "OurManagerSub";
+DROP TABLE IF EXISTS tb_as012;
+COMMIT;

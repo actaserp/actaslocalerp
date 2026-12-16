@@ -67,6 +67,8 @@ public class RequestCurrentService {
                     a."usernm",
                     a."asperid",
                     a."aspernm",
+                    a."asperid2",
+                    a."aspernm2",
                     a."retitle",
                     a."remark" AS content,
                     a."asdv",
@@ -80,6 +82,7 @@ public class RequestCurrentService {
                     a."endperid",
                     a."endpernm",
                     a."as_file",
+                    (SELECT COUNT(*) FROM "tb_as012" z WHERE z."asid" = a."asid") AS file_cnt,
                     f."as_file" as "fix_file",
                     f."remark",
                     TO_CHAR(TO_DATE(a."enddate", 'YYYYMMDD'), 'YYYY-MM-DD') AS enddate,
@@ -110,9 +113,12 @@ public class RequestCurrentService {
 
             if (perId != null) {
                 dicParam.addValue("asperid", perId.toString());
-                sql += " AND (a.\"aspernm\" = :aspernm OR a.\"aspernm\" IS NULL OR a.\"aspernm\" = '' OR a.\"asperid\" = :asperid) ";
+                // 본사담당(정) 또는 본사담당(부)에 로그인 담당자가 있으면 조회 (미배정 건도 포함)
+                sql += " AND (a.\"aspernm\" = :aspernm OR a.\"aspernm\" IS NULL OR a.\"aspernm\" = '' OR a.\"asperid\" = :asperid"
+                     + " OR a.\"aspernm2\" = :aspernm OR a.\"asperid2\" = :asperid) ";
             } else {
-                sql += " AND (a.\"aspernm\" = :aspernm OR a.\"aspernm\" IS NULL OR a.\"aspernm\" = '') ";
+                sql += " AND (a.\"aspernm\" = :aspernm OR a.\"aspernm\" IS NULL OR a.\"aspernm\" = ''"
+                     + " OR a.\"aspernm2\" = :aspernm) ";
             }
         }
 
@@ -157,6 +163,8 @@ public class RequestCurrentService {
             a."usernm",
             a."asperid",
             a."aspernm",
+            a."asperid2",
+            a."aspernm2",
             a."retitle" AS title,
             a."remark" AS content,
             a."asdv" AS reqtype,

@@ -2,9 +2,11 @@ package mes.app.request.service;
 
 import mes.app.common.TenantContext;
 import mes.domain.entity.TbAs010;
+import mes.domain.entity.TbAs012;
 import mes.domain.entity.User;
 import mes.domain.model.AjaxResult;
 import mes.domain.repository.TbAs010Repository;
+import mes.domain.repository.TbAs012Repository;
 import mes.domain.services.SqlRunner;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -12,8 +14,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.sql.Timestamp;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -22,6 +27,11 @@ import java.nio.file.Paths;
 public class RequestService {
     @Autowired
     SqlRunner sqlRunner;
+
+    @Autowired
+    TbAs012Repository tbAs012Repository;
+
+    private static final String AS_FILE_DIR = "C:/temp/as_request/files/";
 
     @Autowired
     TbAs010Repository tbAs010Repository;
@@ -179,6 +189,8 @@ public class RequestService {
             a."usernm" AS reqPer,
             a."asperid",
             a."aspernm" AS OurManager,
+            a."asperid2",
+            a."aspernm2" AS OurManagerSub,
             a."retitle" AS title,
             a."remark" AS content,
             a."asdv" AS reqType,
@@ -343,13 +355,49 @@ public class RequestService {
                 }
             }
 
+            // ✅ 자사담당자(부) → person 매핑 (OurManagerSub)
+            if (payload.get("OurManagerSub") != null && !payload.get("OurManagerSub").toString().isEmpty()) {
+                String managerName = payload.get("OurManagerSub").toString();
+
+                MapSqlParameterSource personParam = new MapSqlParameterSource();
+                personParam.addValue("name", managerName);
+
+                String personSql = """
+                    SELECT id, "Name"
+                    FROM person
+                    WHERE "Name" = :name
+                    """;
+
+                Map<String, Object> personData = this.sqlRunner.getRow(personSql, personParam);
+                if (personData != null) {
+                    Object personId = personData.get("id");
+                    Object personName = personData.get("Name");
+
+                    if (personId != null) {
+                        entity.setAsperid2(String.valueOf(Integer.parseInt(personId.toString())));
+                    }
+                    if (personName != null) {
+                        entity.setAspernm2(personName.toString());
+                    }
+                }
+            } else {
+                // 값이 비면 부담당 해제
+                entity.setAsperid2(null);
+                entity.setAspernm2(null);
+            }
+
             // 수정일자
             entity.setInputdate(new Timestamp(System.currentTimeMillis()));
 
             tbAs010Repository.save(entity);
 
+            Integer savedAsid = entity.getAsid();
+
+            // ✅ 첨부파일 다중 동기화 (tb_as012)
+            syncAttachments(savedAsid, payload.get("files"));
+
             result.success = true;
-            result.data = entity.getAsid();
+            result.data = savedAsid;
 
         } catch (Exception e) {
             e.printStackTrace();
@@ -442,5 +490,75 @@ public class RequestService {
         List<Map<String, Object>> item = this.sqlRunner.getRows(String.valueOf(sql), dicParam);
 
         return item;
+    }
+
+    // 요청 첨부파일 목록 (순서대로)
+    public List<Map<String, Object>> getAttachments(Integer asid) {
+        MapSqlParameterSource p = new MapSqlParameterSource();
+        p.addValue("asid", asid);
+        String sql = """
+            SELECT fileid, seq, stored_name AS stored_name, orig_name AS orig_name
+            FROM tb_as012
+            WHERE asid = :asid
+            ORDER BY seq ASC, fileid ASC
+            """;
+        return this.sqlRunner.getRows(sql, p);
+    }
+
+    // 요청 첨부 다중 동기화 (tb_as012). payload.files = [{stored_name, orig_name}, ...] (표시 순서)
+    @SuppressWarnings("unchecked")
+    private void syncAttachments(Integer asid, Object filesObj) {
+        if (asid == null) return;
+        // files 키 자체가 없으면(구버전 호출) 첨부를 건드리지 않는다
+        if (filesObj == null) return;
+
+        List<Map<String, Object>> incoming = new ArrayList<>();
+        if (filesObj instanceof List) {
+            for (Object o : (List<Object>) filesObj) {
+                if (o instanceof Map) {
+                    Map<String, Object> m = (Map<String, Object>) o;
+                    Object stored = m.get("stored_name");
+                    if (stored == null || stored.toString().isEmpty()) continue;
+                    incoming.add(m);
+                }
+            }
+        }
+
+        Set<String> incomingStored = new HashSet<>();
+        for (Map<String, Object> m : incoming) {
+            incomingStored.add(m.get("stored_name").toString());
+        }
+
+        // 제거된 파일은 디스크에서 삭제
+        List<TbAs012> existing = tbAs012Repository.findByAsidOrderBySeqAsc(asid);
+        for (TbAs012 ex : existing) {
+            if (!incomingStored.contains(ex.getStoredName())) {
+                try {
+                    Files.deleteIfExists(Paths.get(AS_FILE_DIR + ex.getStoredName()));
+                } catch (Exception ignore) {
+                }
+            }
+        }
+
+        // 기존 행 전부 삭제 후 순서대로 재삽입
+        tbAs012Repository.deleteByAsid(asid);
+        int seq = 1;
+        for (Map<String, Object> m : incoming) {
+            TbAs012 f = new TbAs012();
+            f.setAsid(asid);
+            f.setSeq(seq++);
+            f.setStoredName(m.get("stored_name").toString());
+            Object orig = m.get("orig_name");
+            f.setOrigName(orig != null ? orig.toString() : null);
+            f.setInputdate(new Timestamp(System.currentTimeMillis()));
+            tbAs012Repository.save(f);
+        }
+
+        // 레거시 tb_as010.as_file = 첫 파일 (현황 그리드 하위호환)
+        String first = incoming.isEmpty() ? null : incoming.get(0).get("stored_name").toString();
+        MapSqlParameterSource up = new MapSqlParameterSource();
+        up.addValue("asid", asid);
+        up.addValue("f", first);
+        this.sqlRunner.execute("UPDATE tb_as010 SET as_file = :f WHERE asid = :asid", up);
     }
 }

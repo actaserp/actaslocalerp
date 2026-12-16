@@ -42,7 +42,7 @@
             <div class="left">
                 <h2>요청현황</h2>
                 <a title="북마크" class="bookmark toggle">
-                    내 메뉴
+                    내 <메뉴></메뉴>
                 </a>
             </div>
             <ul class="page-navi">
@@ -422,7 +422,17 @@
                                 </td>
                             </tr>
                             <tr>
-                                <th><label for="drawingFile">첨부파일</label></th>
+                                <th><label>요청첨부</label></th>
+                                <td colspan="7">
+                                    <div style="display:flex; gap:8px; align-items:center; margin-bottom:6px;">
+                                        <button type="button" class="btn-excellt" id="btnPreviewAll" style="height:32px;">미리보기</button>
+                                        <span id="reqFileCount" style="color:#888; font-size:12px;"></span>
+                                    </div>
+                                    <ul id="reqFileList" style="list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:4px; max-height:120px; overflow:auto;"></ul>
+                                </td>
+                            </tr>
+                            <tr>
+                                <th><label for="drawingFile">완료첨부</label></th>
                                 <td colspan="7">
                                     <input type="text" id="fileText" placeholder="파일 찾기" style="width:80%;">
                                     <input type="file" id="drawingFile" accept="application" style="display:none;" />
@@ -541,29 +551,25 @@
                         { binding: 'retitle', header: '제목', align: 'left', width: '*' },
                         { binding: 'asdv_nm', header: '요청구분', align: 'center', width: 120 },
                         { binding: 'asmenu', header: '화면명', align: 'left', width: 150 },
-                        { binding: 'aspernm', header: '본사담당', align: 'left', width: 120 },
+                        { binding: 'aspernm', header: '본사담당(정)', align: 'left', width: 110 },
+                        { binding: 'aspernm2', header: '본사담당(부)', align: 'left', width: 110 },
                         { binding: 'recyn_nm', header: '진행구분', align: 'center', width: 120 },
                         // { binding: 'hasProcess', header: '처리여부', align: 'center', width: 100 },
                         { binding: 'recdate', header: '접수일자', align: 'center', width: 150 },
-                        { binding: 'as_file', header: '첨부파일', align: 'center', width: 120 },
+                        { binding: 'file_cnt', header: '첨부', align: 'center', width: 80 },
                     ],
                     itemsSource: cv,
-                    // ✅ 파일 다운로드 컬럼 표시
+                    // ✅ 첨부 개수 표시
                     formatItem: (s, e) => {
                         if (e.panel.cellType === wijmo.grid.CellType.Cell) {
                             const col = s.columns[e.col];
                             const item = s.rows[e.row].dataItem;
 
-                            // 🔹 as_file 컬럼이 있고 값이 존재할 때만 "다운로드" 링크 표시
-                            if (col.binding === 'as_file' && item && item.as_file) {
-                                const safeFileName = item.as_file.replace(/"/g, '&quot;'); // XSS 방지
-                                e.cell.innerHTML = `
-                                    <a href="#" class="file-download" data-file="${safeFileName}" style="
-                                        color: #007BFF;
-                                        text-decoration: underline;
-                                        cursor: pointer;
-                                    ">다운로드</a>
-                                `;
+                            if (col.binding === 'file_cnt' && item) {
+                                const cnt = item.file_cnt || 0;
+                                e.cell.innerHTML = cnt > 0
+                                    ? `<span style="color:#007BFF;">${cnt}개</span>`
+                                    : '<span style="color:#aaa;">0</span>';
                             }
                         }
                     },
@@ -773,6 +779,103 @@
                         .val('')
                         .css({ 'color': '', 'font-weight': '' })
                         .removeData('filename');
+                }
+
+                // ✅ 요청첨부(거래처가 올린 파일) 목록 + 순서대로 미리보기
+                let reqFiles = [];
+                const $reqFileList = $content.find('#reqFileList');
+                const $reqFileCount = $content.find('#reqFileCount');
+                const $btnPreviewAll = $content.find('#btnPreviewAll');
+
+                function reqFileExt(f) {
+                    const nm = (f.orig_name || f.stored_name || '').toLowerCase();
+                    const i = nm.lastIndexOf('.');
+                    return i >= 0 ? nm.substring(i + 1) : '';
+                }
+
+                function renderReqFiles() {
+                    $reqFileList.empty();
+                    if (!reqFiles.length) {
+                        $reqFileCount.text('첨부 없음');
+                        $btnPreviewAll.prop('disabled', true).css('opacity', 0.5);
+                        return;
+                    }
+                    $reqFileCount.text('총 ' + reqFiles.length + '개');
+                    $btnPreviewAll.prop('disabled', false).css('opacity', 1);
+                    reqFiles.forEach((f, i) => {
+                        const name = f.orig_name || f.stored_name || '첨부파일';
+                        const $li = $('<li style="display:flex; gap:8px; align-items:center; border:1px solid #e5e5e5; border-radius:4px; padding:3px 8px;"></li>');
+                        $li.append('<span style="width:18px; text-align:center; color:#888;">' + (i + 1) + '</span>');
+                        $li.append($('<span style="flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;"></span>').text(name));
+                        const $pv = $('<button type="button" class="btn-excellt" style="height:26px;">미리보기</button>');
+                        $pv.on('click', () => openReqFilePreview(i));
+                        const $dn = $('<button type="button" class="btn-excellt" style="height:26px;">다운로드</button>');
+                        $dn.on('click', () => window.open('/api/request/downFile?fileName=' + encodeURIComponent(f.stored_name), '_blank'));
+                        $li.append($pv).append($dn);
+                        $reqFileList.append($li);
+                    });
+                }
+
+                function openReqFilePreview(startIdx) {
+                    if (!reqFiles.length) return;
+                    let idx = startIdx || 0;
+
+                    $('#reqPreviewOverlay').remove();
+                    const $ov = $(`
+                        <div id="reqPreviewOverlay" style="position:fixed; inset:0; background:rgba(0,0,0,0.6); z-index:99999; display:flex; align-items:center; justify-content:center;">
+                            <div style="width:80%; height:85%; background:#fff; border-radius:6px; display:flex; flex-direction:column; overflow:hidden;">
+                                <div style="display:flex; align-items:center; gap:10px; padding:8px 12px; border-bottom:1px solid #eee;">
+                                    <button type="button" id="pvPrev" class="btn-excellt" style="height:30px;">◀ 이전</button>
+                                    <button type="button" id="pvNext" class="btn-excellt" style="height:30px;">다음 ▶</button>
+                                    <span id="pvTitle" style="flex:1; font-weight:bold; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;"></span>
+                                    <span id="pvCount" style="color:#888;"></span>
+                                    <button type="button" id="pvClose" class="btn-excellt" style="height:30px;">닫기 ✕</button>
+                                </div>
+                                <div id="pvBody" style="flex:1; background:#f5f5f5; display:flex; align-items:center; justify-content:center; overflow:auto;"></div>
+                            </div>
+                        </div>
+                    `);
+                    $('body').append($ov);
+
+                    function render() {
+                        const f = reqFiles[idx];
+                        const name = f.orig_name || f.stored_name || '첨부파일';
+                        const url = '/api/request/previewFile?fileName=' + encodeURIComponent(f.stored_name);
+                        const ext = reqFileExt(f);
+                        $ov.find('#pvTitle').text(name);
+                        $ov.find('#pvCount').text((idx + 1) + ' / ' + reqFiles.length);
+                        const $body = $ov.find('#pvBody').empty();
+                        if (['png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp', 'svg'].indexOf(ext) >= 0) {
+                            $body.append('<img src="' + url + '" style="max-width:100%; max-height:100%; object-fit:contain;" />');
+                        } else if (ext === 'pdf') {
+                            $body.append('<iframe src="' + url + '" style="width:100%; height:100%; border:0;"></iframe>');
+                        } else {
+                            const $msg = $('<div style="text-align:center; color:#555;"></div>');
+                            $msg.append($('<p></p>').text('미리보기를 지원하지 않는 형식입니다 (' + (ext || '알수없음') + ')'));
+                            const $dn = $('<button type="button" class="btn-excellt" style="height:32px;">다운로드</button>');
+                            $dn.on('click', () => window.open('/api/request/downFile?fileName=' + encodeURIComponent(f.stored_name), '_blank'));
+                            $msg.append($dn);
+                            $body.append($msg);
+                        }
+                        $ov.find('#pvPrev').prop('disabled', idx <= 0).css('opacity', idx <= 0 ? 0.4 : 1);
+                        $ov.find('#pvNext').prop('disabled', idx >= reqFiles.length - 1).css('opacity', idx >= reqFiles.length - 1 ? 0.4 : 1);
+                    }
+                    $ov.find('#pvPrev').on('click', () => { if (idx > 0) { idx--; render(); } });
+                    $ov.find('#pvNext').on('click', () => { if (idx < reqFiles.length - 1) { idx++; render(); } });
+                    $ov.find('#pvClose').on('click', () => $ov.remove());
+                    $ov.on('click', (e) => { if (e.target === $ov[0]) $ov.remove(); });
+                    render();
+                }
+
+                $btnPreviewAll.off('click').on('click', () => openReqFilePreview(0));
+
+                if (formData.id) {
+                    AjaxUtil.getAsyncData('/api/request/fileList', { asid: formData.id }, function (fres) {
+                        reqFiles = (fres && fres.data) ? fres.data : [];
+                        renderReqFiles();
+                    });
+                } else {
+                    renderReqFiles();
                 }
 
                 // 진행구분 셀렉트 박스 초기화
