@@ -39,7 +39,7 @@ public class MailService {
         message.setTo(to);
         message.setSubject(subject);
         message.setText(text);
-        message.setFrom("replusshare@naver.com");
+        message.setFrom(fromEmail);
 
         mailSender.send(message);
     }

@@ -62,7 +62,7 @@ public class SecurityConfiguration {
                 .csrf(csrf -> csrf
                         .ignoringAntMatchers(
                                 "/login", "/postLogin",
-                                "/api/files/upload/**",
+                                "/api/files/upload/**", "/auth/backup/**",
                                 "/popbill/webhook",
                                 "/pda/**"
                         )
